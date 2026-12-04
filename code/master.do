@@ -51,14 +51,14 @@ local import_dewey                      = 0 // import Attom and Builty data from
 local extract_nfip_policies             = 0 // extract per-state NFIP policies
 local extract_attom_permits             = 0 // extract per-state ATTOM elevation-candidate permits
 local extract_attom                     = 0 // extract per-state ATTOM property data
-local geocode_attom                     = 0 // geocode ATTOM addresses to fill Census block groups
+local geocode_addresses                 = 0 // Census geocode of every ATTOM and candidate-permit address into a per-state address store; sends only new addresses
 
 // ii) Clean
 local crosswalks                        = 0 // create geographic crosswalks
 local clean_cpi                         = 0 // clean CPI deflator data
 local clean_hma                         = 0 // clean FEMA HMA elevation grants (all programs)
 local clean_permits                     = 0 // screen ATTOM permits to home elevations, one row per address
-local geocode_permits                   = 0 // geocode cleaned permit addresses to fill in missing ZIP codes and block groups
+local geocode_permits                   = 0 // fill missing permit ZIP codes and block groups from the geocode cache ( 10-20: no Census call)
 local clean_permit_coverage             = 0 // ATTOM permit counts by county/ZIP/city x year; coverage flags (needs geocoded ATTOM)
 local clean_nfip_policies               = 0 // clean NFIP policies data
 local clean_nfip_claims                 = 0 // clean NFIP claims data
@@ -68,7 +68,7 @@ local clean_nfip_multiple_loss          = 0 // clean NFIP multiple-loss data
 local prep_hma                          = 0 // collapse HMA grants across years to ZIP and county
 local prep_nfip_policies                = 0 // append NFIP policy data across states; collapse to property level for the ATTOM match
 local merge_nfip_hma                    = 0 // merge NFIP policies, claims, multiple-loss data & HMA data
-local merge_datasets                    = 0 // runs all of the torch scripts except geocode_attom.
+local merge_datasets                    = 0 // runs all of the torch scripts except geocode_addresses.
     // local attom_geocode                  = 0 // merge geocoded Census block group to full ATTOM property records
     // local attom_nfhl                     = 0 // merge Attom w/ NFHL flood zone data
     // local attom_permits                  = 0 // link elevation permits to ATTOM properties
@@ -76,14 +76,15 @@ local merge_datasets                    = 0 // runs all of the torch scripts exc
 local parquet_dta                       = 0 // convert parquet file to Stata
 local attom_value                       = 0 // ATTOM market value for matched properties, every year, 2023 $ (after parquet_dta)
 local attom_value_dta                   = 0 // one Stata copy of the value files
-local complete                          = 1 // compile final analysis dataset 
+local complete                          = 0 // compile final analysis dataset 
 
 // iv) Descriptives
 local summary_table                     = 0 // create summary statistics table
 local histograms                        = 0 // histograms of cumulative claims and elevation project cost
+local claims_by_floor_height            = 0 // paid claims by lowest floor minus base flood elevation, every home with a certificate value 
 
 // v) Analysis
-local es_elevation                      = 0 // event studies of premium and claims around the elevation permit, pooled and by source
+local es_elevation                      = 0 // event study of premium and claims around the elevation permit
 local same_flood_claims                 = 0 // claims of permitted homes before and after the permit vs never-elevated homes in the same flood; cost effectiveness
 
 * -----------------------------------------------------------------------------
@@ -109,10 +110,8 @@ if `extract_attom' == 1 {
         --manifest "`dewey_manifest'" ///
         --run-id "`dewey_run_id'"
 }
-if `geocode_attom' == 1 { 
-    foreach state of local states {
-        shell `python' "`code'/prepare/geocode_attom.py" --data "`data'" --state "`state'"
-    }
+if `geocode_addresses' == 1 { // 10-20: was geocode_attom (archived)
+    shell `python' "`code'/prepare/geocode_addresses.py" --data "`data'" --states "`states'"
 }
 
 // ii) Clean
@@ -154,9 +153,7 @@ if `prep_nfip_policies' == 1 {
 if `merge_nfip_hma' == 1 {
     do "`code'/build/merge_nfip_hma.do" "`data'"
 }
-
-// iv) Build (Anna)
-if `merge_datasets' == 1 { 
+if `merge_datasets' == 1 {
     foreach state of local states {
         shell bash "`code'/slurm/run_property_matching.sh" ///
             --state "`state'" ///
@@ -188,17 +185,20 @@ if `complete' == 1 {
     do "`code'/build/complete.do" "`data'" "`states'"
 }
 
-// v) Descriptives
+// iv) Descriptives
 if `summary_table' == 1 {
     do "`code'/descriptives/summary_table.do" "`data'" "`output'"
 }
 if `histograms' == 1 {
     do "`code'/descriptives/histograms.do" "`data'" "`output'"
 }
+if `claims_by_floor_height' == 1 { 
+    do "`code'/descriptives/claims_by_floor_height.do" "`data'" "`output'"
+}
 
-// vi) Analysis
+// v) Analysis
 if `es_elevation' == 1 { 
-    do "`code'/analysis/es_elevation.do" "`data'" "`output'"
+    do "`code'/analysis/es_elevation.do" "`data'" "`output'" "TXFL"
 }
 if `same_flood_claims' == 1 {
     do "`code'/analysis/same_flood_claims.do" "`data'" "`output'"

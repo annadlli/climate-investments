@@ -1,15 +1,18 @@
 """
 Authors: Anna Li
 Date: 2026-09-01
+edit 11-02: ATTOM permits in place of Builty (clean/permit_elevations.dta,
+    retrofit addresses in the states given), PNG to attom_elevation_wordcloud.png
 
-Word cloud of the screened Builty elevation descriptions, for showing the
+Word cloud of the screened ATTOM elevation descriptions, for showing the
 keyword filter caught what it was meant to.
 
-One row per property. clean_builty.do collapses description with (firstnm), so
+One row per address. clean_permits.do collapses description with (firstnm), so
 this is the earliest permit at each address, not every permit.
 
-Run by hand; write the PNG to output/figures/builty_elevation_wordcloud.png.
+Run by hand; write the PNG to output/figures/attom_elevation_wordcloud.png.
 """
+
 
 from __future__ import annotations
 
@@ -58,6 +61,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--data", required=True, help="Project data root")
     p.add_argument("--output", required=True, help="Output PNG")
     p.add_argument("--max-words", type=int, default=65)
+    p.add_argument("--states", default="FL LA TX", help="States kept, space-separated")  # edit 11-02
     return p.parse_args()
 
 
@@ -145,9 +149,17 @@ def draw_cloud(ranked, output: Path) -> None:
 
 def main() -> None:
     args = parse_args()
-    frame = pd.read_stata(Path(args.data) / "clean" / "builty_elevations.dta",
+    # edit 11-02: ATTOM file, retrofit addresses in the chosen states
+    frame = pd.read_stata(Path(args.data) / "clean" / "permit_elevations.dta",
                           convert_categoricals=False)
+    frame = frame[frame["state"].isin(args.states.split()) & (frame["retrofit"] == 1)]
     text = frame["description"].fillna("").astype(str)
+    # drop New Orleans record fields and standard permit conditions from the descriptions
+    text = (text.str.replace(r"historical import type:.*$", "", regex=True)
+                .str.replace(r"^work descripton:\s*", "", regex=True)
+                .str.replace(r"to elevate an existing structure a foundation plan.*?anchored to the foundation\.?", "", regex=True)
+                .str.replace(r"no change in parking and no increase in livable area\.?", "", regex=True)
+                .str.replace(r"(all elevation permits )?requires? electrical and mechanical permits\.?", "", regex=True))
 
     # The headline number: how many descriptions actually say "elevate".
     n_elevated = int(text.str.lower().str.contains(ELEVATION, regex=True).sum())
