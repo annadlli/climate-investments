@@ -1,6 +1,6 @@
 # TODO — climate-investments
 
-_Rewritten 2026-09-02, updated 2026-09-03, 2026-09-07, 2026-09-10 (Anna) and 2026-09-15 (Vendela) against the live `master.do`. Pre-September history (torch_work cleanup,
+_Rewritten 2026-09-02, updated 2026-09-03, 2026-09-07, 2026-09-10 (Anna), 2026-09-15 (Vendela) and 2026-12-09 (Vendela, current to-dos section only) against the live `master.do`. Pre-September history (torch_work cleanup,
 build/ consolidation, NFIP/FMA/CPI build notes) is in git: `git show 10dffe3:code/TODO.md`.
 Follow `CONVENTIONS.md` as you work._
 
@@ -9,7 +9,239 @@ Follow `CONVENTIONS.md` as you work._
 Any acquisition or construction step must run from `master.do` behind a `0/1` switch. Cluster
 execution is a thin wrapper in `slurm/` around the same script, never separate logic.
 
-## 0. State of the pipeline — 2026-09-15
+## Current to-dos — 2026-12-09 (Vendela)
+
+This is the live list. Section 0 below is the change log through 10-16; its open boxes are log
+entries, not tasks. On 12-09 the entries about things that no longer exist were deleted: the Builty
+permit data (ATTOM permits replaced it on 10-02), the multi-source elevation variable and by-source
+event study (removed 10-02), scripts since archived, changes that were reverted, and the September
+deck draft. They are in git: `git show 3a7fdb1:code/TODO.md`. The numbers here come from scratch
+checks on 12-08 and 12-09 against the Dec 4 `analysis.dta` and the link files in
+`build/nfip_attom_property/`. The scratch scripts are not in the repo.
+
+### The NFIP-to-ATTOM link (build, Vendela)
+
+Why this comes first: a permit house is paired with one NFIP record in its cell by rank
+(`assignment_method = deterministic_hash_rank` for 98% of the 3,744 lift homes; 66 sit in true
+one-record, one-house cells). Checked against sale dates, the flagged record is the lifted house
+about 66% of the time in FL, 31% in TX and 12% in LA.
+
+- [ ] Keys to consider adding inside the three-key cell when the link is rebuilt (12-10 summary;
+      test numbers are in the entries below). In order of what they buy:
+      1. Policy start against a sale: NFIP `originalNBDate` within a week of ATTOM `SALEDATE` or
+         `LASTOWNERSHIPTRANSFERDATE` (28 times likelier on the right house than a wrong one).
+         Grade the window: 8 to 15 days is still 10 times, 16 to 30 days 4 times.
+      2. Property purchase date against a sale: NFIP `propertyPurchaseDate` within a week
+         (ignore 1 January values, which are defaults).
+      3. Cancellation against a sale: NFIP `cancellationDateOfFloodPolicy` within 3 days (43
+         times; 2% of homes). A record that matches one sale at its start and another at its
+         cancellation is the strongest case.
+      4. Replacement cost against value: NFIP `buildingReplacementCost` against ATTOM
+         `TAXMARKETVALUEIMPROVEMENTS`, compared as ranks within the cell (about 5 points; on
+         75% of records).
+      5. Floors: NFIP `numberOfFloorsInInsuredBuilding` against ATTOM `STORIESCOUNT` (about 3
+         points).
+      6. Ground elevation: NFIP `lowestAdjacentGrade` against USGS terrain at a rooftop
+         address point (1 to 3 points; 3 to 6 for the third of records that carry it). Needs
+         rooftop coordinates, so the most work for the least gain.
+      Together these put 25% to 35% of records on the right house in cells of 10 to 22 homes,
+      against 5% to 12% by chance; that is an upper bound because the test cells ignore
+      construction year. Tested and not worth adding: ZIP, base flood elevation, coverage,
+      primary residence against owner-occupied or mailing ZIP, basement or elevated flag
+      against foundation, living area. Not yet tried: the FIRM map panel number.
+- [ ] Chain records into homes first. This is the one clear error in the build.
+      `property_id` is block group x construction date x new-business date
+      (`clean_nfip_policies.do:53`), so a home whose policy restarts gets a new id. In Texas
+      high-risk zones at least a quarter of ids continue a home already counted (528k ids, about
+      379k homes). When one id ends and another with the same block group and exact construction
+      date starts within 45 days, floors agree for 95% and replacement cost is within 2% for 74%
+      (ids that overlap in time, so two homes for certain: 70% and 17%). Consequences now: cells
+      are inflated, the one-to-one pairing puts one home's two ids on two different houses, and
+      the home's claim history is cut at the restart. Chain on block group, exact construction
+      date, the handover timing, floors and replacement cost before the match. Less certain for
+      the 59% of ids whose construction date is a default (Jan 1 or Jul 1). Needs a rerun from
+      `clean_nfip_policies` through matching steps 3-4 and `complete`.
+      What it does not fix (checked 12-09, 742 Texas tier-1 lift homes): the cell falls from a
+      median of 26 ids to 22 homes if only handovers are chained, 16 at the very most, but the
+      candidates insured in the permit year stay at a median of 10, because ids in force in the
+      same year are already different homes. All counts are homes (ids), not policy-years.
+      So chaining shrinks the cell by 15% (38% at most) and repairs histories and
+      double-assigned homes, but under the matcher's rule that the permit house goes to an id
+      insured in the permit year, the lift flag still picks among the same 10.
+- [ ] Sale-date tier. Before the rank pairing, pair a house with the record in its cell whose
+      start date (or `propertyPurchaseDate`, where filled) falls within about a week of a recorded
+      sale of that house. Size of the gain, Texas: a record in the cell starts within a week of a
+      sale for 238 of 779 lift houses with a sale date, against 82-97 when the sale dates are
+      shifted by 200 or 400 days, so roughly 150 houses get a real hit and a hit is right about
+      60% of the time. The currently flagged record is among the hits for only 20. Do this after
+      the chaining: restarts create start dates that are not purchases.
+- [ ] The link file should carry the candidates, not one pick: for each permit house, the cell's
+      records in force in the permit year and how many there are. The analysis can then use the
+      probability (lifted houses over insured homes in the cell) instead of a flag that is
+      usually on the wrong record.
+- [ ] Louisiana: drop the coarse cells without a construction year? (Vendela leaning yes, 12-10.)
+      Homes matched without one (tier 15, block group x zone) are still in the Dec 4
+      `analysis.dta`: 1,113 lift homes, median cell 423 records. The cause is ATTOM, not the
+      match order: 72% of Louisiana ATTOM properties never carry a construction year in any tax
+      year (58% of single-family, use code 385; 2.78M properties in `la_attom_geocoded.parquet`),
+      and it goes by parish: Jefferson, Ascension, Calcasieu and Livingston about 100% missing,
+      Caddo 90%, East Baton Rouge 67%, Orleans 24%, St. Tammany 22%. Dropping tier 15 therefore
+      removes whole parishes (Jefferson first), not a random slice. Decide the rule (drop tier 15
+      everywhere, or Louisiana only), where it is applied (`nfip_attom.py` or `complete.do`), and
+      report how many homes and lift homes are left by parish.
+- [ ] Elevation costs: decide how ATTOM house characteristics reach the data (12-10). Started:
+      `build/permit_homes.py` joins building area, lot, bedrooms, baths and construction year
+      onto the screened elevation-permit addresses by ATTOMID (`build/permit_homes.dta`, written
+      12-10: 13,198 addresses, 11,696 matched to a property, 9,688 with area; Louisiana has area
+      for only 3,238 of 5,082), and `build/impute_elev_cost.do` cleans the declared job values
+      and imputes missing costs from year, location and log area (`build/elev_cost.dta`, not yet
+      written; scratch run: 11,458 properties, 56% imputed, R2 0.40). Both switches are 0 and
+      `complete.do` still takes `elev_cost` from the link file. Open:
+      1. Is this the right route for the household data, or should every ATTOM home and every
+         permit be carried to the analysis set and filtered to elevations there?
+      2. The cost cutoffs ($10k, $500k) and area bounds (300-10,000 sq ft) are placeholders. Try
+         a cost-per-square-foot rule, and drop or flag permits with `cl_remodel` /
+         `cl_home_addition` (R2 0.47 without them in the earlier test).
+      3. Another pass through the elevation screen once Anna has committed her classifier.
+      4. Then merge `elev_cost.dta` into `complete.do` on the assigned ATTOMID.
+- [ ] `permit_lift` and `permit_dead` are read by `es_elevation.do` and
+      `claims_by_floor_height.do` but no script in the repo creates them. Anna: commit the
+      `complete.do` (or whichever script) that built the Dec 4 `analysis.dta`. Until then nobody should rerun
+      `complete`: it would overwrite the file without those two variables.
+- [ ] Ground elevation as a match key (Texas; half of high-risk records carry the surveyed ground
+      elevation). Tested 12-09 on 825 known-right pairs with rooftop address points (National
+      Address Database via Overture, matched on house number, street and ZIP for 849 of 1,200
+      houses; the Census-geocoded points we use were a median 56 m off). Survey against USGS
+      terrain: median gap 1.1 ft, within 1 ft for 47% (street points: 2.0 ft, 31%). Picking the
+      house in the block group with the closest terrain is right 52% of the time against 39% by
+      chance (pairs 60 vs 50, groups of 3-4 46 vs 31, 5 or more 33 vs 18). Added to the other
+      keys (floors, value, size, coverage, occupancy, foundation, sale date) on the same 586
+      records, the right house is picked 58% of the time against 55% without it. Low priority:
+      about three points, and only for records that carry a surveyed ground elevation. Not yet tried: the map panel number (only in the
+      full 31 GB raw policy file). Tested and not worth adding: ZIP, base flood elevation, coverage,
+      primary residence against owner-occupied, basement against foundation. Number of floors
+      and replacement cost do add a little: see the next entry.
+- [ ] What the extra keys buy on top of the cell (12-09; Texas one-to-one pairs in high-risk
+      zones pooled into test cells, records paired with houses one-to-one as the matcher does).
+      Share of records on the right house. Block group x zone x construction within 5 years
+      (1,399 records, mostly cells of two): cell alone 48%, + sale date 58%, + ground elevation
+      52%, + both 60%. Block group x zone, any construction year (5,609 records, cells of 2 to
+      6): 34%, 45%, 37%, 49%; in cells of 4 to 6: 21%, 33%, 26%, 36%. A policy start within a
+      week of a sale is right for 558 of 604 candidate pairs, but only 10% of homes have one.
+      Real lift cells are larger (10 to 22 homes in Texas), so expect less.
+      Building characteristics on the same cells (12-09): NFIP floors against ATTOM stories adds
+      3 points (tight 48% -> 52%, loose 34% -> 36%); NFIP replacement cost against ATTOM
+      improvement value, compared as ranks within the cell, adds 6 (48% -> 54%, 34% -> 40%);
+      basement against foundation adds nothing (Texas has almost no basements). Floors,
+      basement, and replacement cost against value and against living area together: 54% and
+      41%. With the sale date as well: 62% and 50%; in cells of 4 to 6, 37% against 21% by
+      chance. Replacement cost is on 75% of these records and stories on 76% of the houses. The
+      single-family filter is already applied on both sides (`clean_nfip_policies.do:28`, the
+      `--use-codes` default in `nfip_attom.py`). The ATTOM extract has no AVM field.
+      By cell size (12-10; 7,814 records, cells pooled by tract x zone to reach large sizes;
+      real block-group cells agree up to 10 homes). Share right in cells of 2 / 3 / 4-6 / 7-10 /
+      11-15 / 16-25 homes: chance 50 / 33 / 21 / 12 / 8 / 5; + floors, replacement cost and sale
+      date 67 / 52 / 39 / 28 / 20 / 18; + ground elevation as well 68 / 55 / 39 / 30 / 22 / 20
+      (it adds 3 to 6 points for the third of records that carry a surveyed ground elevation);
+      + every key tested 68 / 54 / 44 / 35 / 28 / 24. These cells ignore construction year (the
+      known-right homes never share one), which flatters the building keys: in cells of two,
+      homes built within 5 years of each other give 64% where any-year cells give 69%. Unequal
+      cells (half the houses uninsured, or half the records without a candidate house) cost
+      about 6 points in cells of two and 1 to 4 in larger ones.
+      More date keys (12-10): a policy start 8 to 15 days from a sale is 10 times likelier on
+      the right house than a wrong one (16 to 30 days: 4 times), and a cancellation within 3
+      days of a sale 43 times (2% of homes). With the purchase date these take the sale-date
+      row from 13% to 19% in cells of 16 to 25. On the real Texas lift cells, 293 of 779 lift
+      houses with a sale have a start, purchase or cancellation within a week of it, against
+      96 to 114 with the sale dates shifted 200 or 400 days: about 185 genuine hits (24%). For
+      44 houses one record matches a sale at both its start and its cancellation (placebo 4 to
+      8). The record currently linked is among the hits for only 34 houses.
+- [ ] NFIP-side signs of a lift do not single out the lifted home (checked 12-09 on 499 lift
+      cells with two or more insured candidates). An ICC payment near the permit is the only
+      informative one: 3.4% of the 177 best-linked lift homes against 0.2% of neighbours, and it
+      would move the flag in about 18 cells. The elevated flag turning on (3 cells) and the floor
+      height rising 3 ft (2 cells) almost never happen. A paid claim in the three years before
+      is no more common for the best-linked lift homes (15%) than for neighbours (19%).
+- [ ] Florida's elevation certificate database is the one route found to near-exact links for
+      lifted houses. Find out what it covers and how to get it.
+
+### Analysis (Vendela)
+
+- [ ] Decide what the December event study is evidence of. By link quality (insured homes
+      sharing the cell in the permit year), the rise in claims before the permit is +$2,060 when
+      the flagged home is alone, +$15,540 with 11 or more, and only the 11-or-more group shows
+      lower claims afterwards. No group has claims below their level four or more years before
+      the permit. That fits a neighbourhood that flooded, not the lifted home's own path.
+- [ ] Fixed effects: rerun the event study with block group x zone x year in place of
+      county x zone x year (`es_elevation.do:88`) and show both. It needs every never-permitted
+      home in the lift block groups, not the 10% control draw. Scratch version on the 3,744 lift
+      homes: claims in the three years before the permit are +$4,950 (s.e. 2,350) with county
+      and +$2,110 (980) with block group; after the permit they are within $550 of zero in both.
+      Slide version (TX and FL, 516 lift homes, all 165k never-permitted homes in their block
+      groups), run 12-09 from a scratch copy: the year before the permit is +$6,150 (2,370)
+      against +$16,690 in the deck; years 1 to 5 after are -$790 to -$2,650 against -$1,630 to
+      -$6,520. Figures: `output/claude_scratch/es_elevation_*_TXFL_blockgroup.png`. The script is
+      unchanged. The change: `control_share = 1` (line 9), keep `censusblockgroupfips` (line 45)
+      and use it in place of `countycode` at lines 78 and 88.
+- [ ] Claims by floor height among never-permitted homes as the main evidence on what a lift is
+      worth: dose-response in feet, split by repetitive loss, flood zone and pre-FIRM. First pass:
+      going from 3 ft below to 2 ft above base flood elevation lowers claims by $1,227 a year
+      (s.e. 299); pre-FIRM homes $2,495 (709).
+- [ ] Event study on confident links with matched controls (12-10, scratch; figures in
+      `output/claude_scratch/es_matched_*.png`). Confident links: the lift house is the only
+      ATTOM house in its three-key cell (145 homes, all its cell's records taken as one home)
+      or, in Texas, a record whose start, purchase or cancellation is within a week of the
+      house's sale in a cell of 40 records or fewer (100 homes). Only 48 are insured both
+      before and after the permit (33 TX, 9 LA, 6 FL). Controls: never-permitted homes in the
+      same block group and zone, built within 10 years, same FIRM status, with a paid claim in
+      the same year as the lifted home's largest pre-permit claim (or none if it had none);
+      each lifted home compared with its own controls year by year. Premium after against
+      before: -$691 (SE 271) on a pre-permit mean of $1,952; the same design on all 603
+      flagged lifts gives -$18 (31). Paid claims: no usable estimate. Claims fall to near zero
+      for lifted homes and controls alike because the 2015-17 Houston floods did not recur,
+      so the after-minus-before figure (-$17,700 a year, SE 9,800) is the lifted homes' worse
+      pre-permit floods, not an effect. In the years after the permit, lifted homes claim
+      $1,270 a year less than their controls (SE 670): 2 claims in 144 home-years against 45
+      in 2,181. That is not distinguishable from zero. Standard errors cluster on the lifted
+      home's stack (only 7 counties). No ppmlhdfe on this machine.
+- [ ] Floor-height gradient within block group x zone x year (12-10, scratch; figure
+      `output/claude_scratch/claims_by_floor_height_within_cell.png`). Never-permitted homes
+      with a certificate, 8.6 million home-years, controls for construction decade x FIRM,
+      coverage decile, primary residence and the NFIP elevated-building flag. Claims saved a
+      year by a 5 ft lift, by starting floor height: -3 ft $1,370 (SE 285), -2 ft $1,118,
+      -1 ft $758 (185), at BFE $402 (99), +1 ft $232; the raw means give $1,920 from -3 ft.
+      Poisson with the same cell effect (cells with a claim only): a 5 ft lift cuts claims
+      by 45% to 50% from any start between -3 and +1 ft. Floor height varies by a standard
+      deviation of 2.1 ft inside a cell. The first certificate value is noisy, which flattens
+      the curve; lifted homes are far riskier than the average certificate home.
+- [ ] The NFIP `elevated` flag is a foundation type, not a lift: 41% of the 177 best-linked lift
+      homes carry it from their first policy year, years before the permit, and their permit
+      text is a whole-house lift for about 64 of the 69 with a description. Do not read it as
+      "already protected", in the summary table or as a reason to rule a home out of a match.
+- [ ] Everything from ATTOM reaches a home through the same link, so treat it as a cell
+      attribute, not the home's own: property value, living area, bedrooms, the permit and its
+      cost. Checked 12-09: 74% (FL), 59% (LA) and 77% (TX) of the variation in log house value
+      is between three-key cells, so the cell mean is a fair measure of value; within a cell the
+      assigned value says nothing about the home (elasticity of the home's building coverage to
+      it 0.01). Living area is 44% between cells in the Texas test cells. Home-level and safe:
+      premium, coverage, claims, floor height, flood zone, construction date, repetitive loss.
+- [ ] ICC homes: `claim` already excludes the ICC payment (it is `claim_icc`), so nothing needs
+      subtracting. Keep the 44 ICC homes that also have a lift permit; drop the other ICC homes
+      from the controls. The scripts now drop all 1,759.
+- [ ] Label the event-study end points "-5 or earlier" and "5 or later"; they are binned
+      (`es_elevation.do:101-103`).
+- [ ] Giulia's propensity-score match of lifted to unlifted homes waits on the link: matching on
+      home characteristics needs the right home.
+
+### Repo and files
+
+- [ ] Twelve tracked files have uncommitted changes on Vendela's machine (`git status`), plus the
+      untracked `analysis/elevation.do`, `build/permit_homes.py` and `build/impute_elev_cost.do`.
+      Commit or discard.
+- [ ] Both of us: send LaTeX Workshop build files to a folder outside Dropbox, to stop the
+      conflicted copies of the deck.
+
+## 0. State of the pipeline — change log, 2026-09-15 to 2026-10-16
 
 - [ ] Claude change 10-12 (Anna: "align the NFHL zones to what is reported in NFIP"): the matcher's
       zone keys (`nfip_attom.py`: `zone()`, `ZONE_SQL`, `risk()`) now agree code for code on both
@@ -345,38 +577,18 @@ execution is a thin wrapper in `slurm/` around the same script, never separate l
   `attom_value_dta` converts all states to one `attom_value.dta`. `complete.do` merges `value` as
   `attom_value` (was `attom_value_2023`; the suffix meant 2023 dollars, not the 2023 tax year) in one
   `merge m:1` on ATTOM id x policy year. The 27-column wide file and the year loop are gone.
-- `complete.do` (end of day 09-15) merges links, value and coverage, then builds only the harmonized
-  elevation: `elevated` (NFIP flag, or 1 from the harmonized year on), `elevation_retrofit` (event
-  observed in sample), `elevation_year` (Builty permit, else NFIP flag flip `nfip_flip`, else ICC
-  payment `nfip_icc` if the property stays on the panel afterwards, since ICC also pays for
-  demolition), `elevation_source`, `elevation_funded` (grant named in the permit text, or an ICC
-  payment), `elevation_cost` (was `builty_project_value`; Builty declared value, FL and TX). The
-  NFIP flip and ICC years are built in `merge_nfip_hma.do`. `builty_elevated` is set missing where a
-  permit is unobservable (no ATTOM match, or no Builty feed in the county-year). No row is dropped
-  for coverage; `builty_covered_strict` rides along as a flag and the sample rule lives in the
-  analysis script. Unmatched NFIP properties stay (16% overall, 39% of LA). The diagnostics file
-  is gone; Anna can rebuild diagnostics from the link files if needed.
 - Claims (09-15): `property_id` is block group x construction date x NB date, so several structures
   can share one id and their claims sum. `clean_nfip_claims.do` deflates coverage, keeps `n_records`,
   flags `claim_over_coverage` and caps the property-year payout at building + contents coverage;
   `merge_nfip_hma.do` carries the property-level `claim_collision`; `complete.do` drops those
   properties (5,449 of 7.1M). Collided ids also carry one structure's premiums and coverage for
   several; only a finer id would fix that, and the redacted file has none.
-- Builty cost (09-15): the screen moved into `clean_builty.do` and is by permit type, not by dollar
-  threshold: the declared value is set missing on new-construction permits (71 of the 80 values
-  over $1m were new builds) and below $1k (fee and document lines). No ceiling. Any change there
-  means rerunning geocode_builty and matching steps 3-4. `fund_sfha` is gone from the funding
-  cues (it matched a FL permit-type prefix, not a funder).
 - FMA → HMA rename (09-15): `clean_hma.do`, `prep_hma.do`, `merge_nfip_hma.do` and the `hma_elevation` /
   `hma_zip` / `hma_county` files pool every HMA elevation program (HMGP 13,145 properties, FMA 4,269,
   SRL 1,097, PDM/BRIC/LPDM/RFC 336); `programarea` stays on the clean file. Panel carries
   `hma_n_properties`, `hma_spend`, `hma_year_min`, `hma_year_max`. Federal spend per elevated
   property across the 1,937 funded projects: median $130k, total spend over total properties $176k.
   The old `fma_*.dta` files are still on Dropbox; Anna's scratch scripts read the old names.
-- Builty retrofit vs new-construction distinction is not carried into `complete.do` (09-15): every
-  Builty permit counts as an elevation (`builty_elevated`); `builty_retrofit` and
-  `builty_new_construction` stay in the link files for diagnostics. `es_prices_mitigation.do` still
-  reads `builty_retrofit` and needs `builty_elevated` instead.
 - [ ] Funding variable (09-15): `elevation_funded` only sees grant language in Builty permit text, and
       the county HMA rate `hma_p` was dropped as uninformative (constant within county, 30-year
       numerator against a 2009+ denominator). Think through one funding measure that combines the
@@ -393,43 +605,6 @@ execution is a thin wrapper in `slurm/` around the same script, never separate l
       may carry an assessed-type figure in those parishes. The $10k floor is not the fix. Check
       `assessed_value_total` x 10 against `market_value_total` by parish and decide which to use
       for LA before any LA value result is shown. Statewide LA real median is $105k vs FL $190k, TX $170k.
-- [x] Rerun in progress at end of day 09-15 (done 09-19, see next item): clean_builty → geocode_builty → matching steps 3-4 for
-      FL LA TX locally (`--from 3`, 8 GB) → `parquet_dta` → `complete` → `summary_table` →
-      `histograms`. Everything upstream of the matching (HMA chain, claims, `merge_nfip_hma`, the
-      value file) is rebuilt. Check the link-file dates, the value merge rate in the `complete` log,
-      and the `elevated` / `elevation_retrofit` / `elevation_cost` rows of the summary table.
-      `histograms.do` now also draws `claims_vs_elevation_cost.png` (cost against claims paid
-      through the elevation year, 45-degree line); the two histograms keep a $1k display floor.
-- [x] Claude change 09-19: the 09-15 rerun landed. Matching steps 3-4 on the cluster for FL LA TX
-      (`FROM_STEP=3`, job 18028231, after `git pull` and copying up the 09-15 `builty_elevations_zipfilled.dta`):
-      permits matched FL 2,636 of 3,074 (86%), LA 1,547 of 1,675 (92%), TX 1,090 of 1,152 (95%);
-      NFIP properties with a Builty flag FL 1,913, LA 1,369, TX 941 (within 4 of the 09-14 files on
-      the same properties; ATTOM ids changed for 50 FL, 7 LA, 0 TX). The permit-type cost screen shows
-      in the links: FL valued permits 970 -> 626, median $227k -> $83k; TX 221 -> 195. The 09-14
-      link parquets are in `build/nfip_attom_pipeline_v2/tmp/links_0914/`, the cluster logs in
-      `tmp/logs/`. Locally `parquet_dta` -> `complete` -> `summary_table` -> `histograms` rerun:
-      links merge on every panel row, value on 29.0M of 34.8M rows; `analysis.dta` 16.6M rows
-      (unchanged). `summary_table.do` read `attom_value`, which `complete.do` renames to
-      `property_value` on 09-15; fixed to `property_value` (that is why the 09-15 21:00 table on
-      disk still showed the old names). `claims_vs_elevation_cost.png` drawn for the first time.
-      Summary table: `elevation_retrofit` 0.17%, `elevation_cost` N 538, mean $206k (no ceiling now;
-      panel medians FL $156k, TX $117k). `elevations_by_state.do`, `es_elevation.do` and
-      `empirical_facts_six_questions.do` rerun on the new panel the same evening: per-state rates
-      and the event-study coefficients are unchanged from 09-16/17 (FL Builty homes 1,315 -> 1,316,
-      events 2,284 -> 2,285; LA and TX identical); the NPV sheet moves only through the permit
-      valuation median, $213.9k -> $140.6k (new-construction values screened out), so NPV/cost
-      0.16 -> 0.24 and payback 74 -> 49 years in the same-flood version.
-- [x] Claude change 09-19 (fixed 09-21, Anna: a flagged home is an elevation from the permit year on and
-      none before; the flag is missing only where there was never a Builty feed or no ATTOM match;
-      `complete.do` now sets the flag missing on `attom_matched != 1` or no covered county-year for the
-      property, instead of row by row; full tail rerun 09-21): `elevation_retrofit`, `elevation_source` and `elevation_year` were not
-      constant within a property. `complete.do` sets `builty_elevated` missing in county-years
-      without Builty coverage (`builty_merge != 3`), and the harmonized variables are built row by
-      row from it, so a permit home is flagged only in its covered policy years: 351 properties
-      (LA 332, FL 13, TX 6), all Builty-sourced. Counting a property by its first policy year
-      (`elevations_by_state.do`) gives LA 626 Builty homes; counting any flagged year gives 967.
-      Decide whether the permit should be carried to every policy year of the property (the permit
-      is observed once; coverage belongs in the denominator, not the event) and fix in `complete.do`.
 - [x] Claude change 09-20 (closed 09-21: appendix paragraph with sources at the end of the note; the
       continued-coverage rule screens 887 of 2,183 ICC homes on the SFHA sample, 41%, against a national
       demolition share of 30% (Kousky and Lingle 2017); no finer screen possible without an address-level
@@ -478,12 +653,6 @@ execution is a thin wrapper in `slurm/` around the same script, never separate l
       buyout year, so the cell-level ATTOM-NFIP link does not deliver the bought-out house; 2 of
       2,618 ICC properties match. Addendum 4 of the ICC note. The NPR file should move from
       Downloads to `raw/` on Dropbox if it is kept.
-- [x] Claude change 09-20 (Anna): elevations by state as shares of the state's properties in
-      `analysis.dta` (`sh_builty`, `sh_hma_total`, `sh_hma_closed`, `sh_nfip_any`, `sh_an_events`, FL LA TX
-      only) and a closed-projects-only HMA column. Caveat: numerators are statewide counts from the
-      Builty, HMA and NFIP files while the base is the SFHA insured sample, so the shares overstate;
-      `sh_an_events` is the like-for-like rate. Shares: LA Builty 0.26%, HMA 0.94% (closed 0.44%),
-      NFIP 0.28%; TX 0.21 / 0.21 (0.07) / 0.28; FL 0.11 / 0.02 (0.01) / 0.08.
 - [x] Claude change 09-20 (Anna): HMA closed (completed) projects only, optional and outside the
       pipeline (Anna, same day: "put that as optional and not incorporate into pipeline"). The
       pipeline files are untouched: `clean_hma.do`, `prep_hma.do`, `merge_nfip_hma.do` and the panel's
@@ -499,39 +668,8 @@ execution is a thin wrapper in `slurm/` around the same script, never separate l
       5,658 HMA properties, 379 of TX's 1,090, 302 of FL's 436; Q4 regression signs unchanged (value
       coefficient -0.54 vs -0.52 on dollars per repetitive-loss home). `elevations_by_state.do` also
       now reads `hma_elevation.dta` instead of the old `fma_elevation.dta`.
-- [x] Claude change 09-21 (Anna: "do the rest"): three pipeline edits, logged here per CONVENTIONS 9.
-      (a) `complete.do`: `nfip_flip == 2010` set missing before the harmonized year is built. Reverted
-      09-23 (Vendela): a 2010 flip is an observed 0 -> 1 from 2009, not a panel-boundary effect, and no
-      mechanism for the spike was given. Panel check 09-23: flips by year 2010 711, 2011 135, 2016 peak
-      324 on a flat ~2.1M policy-years at risk; by entry cohort the first renewal flips at several times
-      the later rate for every cohort (2009 cohort 711 in 2010, 2010 cohort 88 in 2011, 2011 cohort 42
-      in 2012), so a 2010-only drop is inconsistent with the pattern. Whether NFIP flips are elevation
-      events or first-renewal re-ratings stays open (ICC item above). `analysis.dta` on disk carries the
-      09-21 blanking until `complete` -> `summary_table` -> `histograms` is rerun. (b) `attom_value.py`:
-      for LA, property-years whose market field sits at the assessed level (market / (10 x assessed)
-      between 0.09 and 0.11, St. Helena above all; `notes/la_valuation_2026-09-20.md`) are set missing;
-      count reported as `la_assessed_level` in the log. Claude change 09-22: (b) reverted before the commit
-      (Anna): the blanking was Claude's pick over rescaling, never put to Anna; a sale-price check 09-22 found
-      95% of the flagged rows already fall under the $10k floor, so the rule touched 24k of 34.9M LA
-      property-years, and in Jefferson, Rapides and St. Charles (5.4k rows) both fields sit at market level and
-      the rule blanked good values. `attom_value.py` is back at the committed version; the LA value file and
-      `analysis.dta` on disk still carry the 09-21 blanking until the tail is rerun (`attom_value` LA ->
-      `attom_value_dta` -> `complete` -> `summary_table` -> `histograms`). (c) the property-level Builty flag (item above).
-      Rerun order: `attom_value` (LA) -> `attom_value_dta` -> `complete` -> `summary_table` -> `histograms`
-      -> descriptives, done 09-21 01:08-01:41: LA assessed-level rows 477,181 of 40.5M property-years;
-      2010 flips 9,783 rows; Builty-flagged rows 25,143 (was 23,677), NFIP flip rows 15,356 (was 25,128).
-      State table (SFHA panel, one row per home): events per 1,000 LA 3.01 (1,813; Builty 969, NFIP 844),
-      TX 2.25 (1,165; 612, 553), FL 0.93 (2,015; 1,327, 688). Summary `elevation_retrofit` 0.15% (was
-      0.17%), `elevation_cost` N 538 mean $206k, `property_value` mean unchanged. `es_elevation`: premium
-      t0-t4 +$2 to +$13 (SE $25-47), t+5 -$113; same-flood excess claim +$40.6k before, -$0.7k after.
-      NPV sheet: median permit valuation $139k, same-flood NPV/cost 0.23, payback 51 years.
-      `build/alternates/hma_subapplications.py` (test script, run by hand) pulls the
-      OpenFEMA subapplications for FL LA TX to `raw/hma_subapplications.csv` and tabulates elevation
-      subapplications by outcome in `output/tables/hma_subapplications_status.xlsx`: funded / not funded /
-      open FL 411 / 289 / 255, LA 358 / 134 / 123, TX 63 / 27 / 61. Not done: removing the Q6 block from
-      the six-questions script, because the NPV sheet takes its coefficients from it; moving the NPV onto
-      `es_elevation.do` changes a deck number, so that is Anna's call.
-- [ ] Claude change 09-21 (Anna: "does the block-group FIPS change matter?"): yes, in the ATTOM match.
+- [x] Adopted as the pipeline 09-22 (commit 9b86991); the "optional, not adopted" wording below is
+      history. Claude change 09-21 (Anna: "does the block-group FIPS change matter?"): yes, in the ATTOM match.
       The NFIP field carries mixed Census vintages: on the LA raw file, 35% of 2009 policy records use
       codes that exist only in 2010 geography and 4% only in 2020; by 2025 it is 0% and 45%. The
       property snapshot the matcher uses (first policy year) is 2010-only for FL 25%, LA 29%, TX 35% of
@@ -587,7 +725,7 @@ execution is a thin wrapper in `slurm/` around the same script, never separate l
       vintage preference pairs permit houses with older NFIP ids in the block group (median 4 vs 6 policy
       years), which more often ended before the parish had a Builty feed, so the flag is set missing as
       unobservable (ever-covered flagged ids 1,224 -> 1,001).
-- [ ] Claude change 09-21: permit-aware cell ranking. In `nfip_attom.py` (and the alternate) the NFIP side
+- [x] Adopted as the pipeline 09-22 (commit 9b86991). Claude change 09-21: permit-aware cell ranking. In `nfip_attom.py` (and the alternate) the NFIP side
       of a cell is ranked by a hash; when the ATTOM house is a permit house, rank NFIP ids alive in the
       permit year first. Removes the LA artifact above and would raise permit counts in production too.
       09-22 (Anna: "do that in my alternate pipeline"): built into `build/alternates/nfip_attom_vintage.py`
@@ -605,102 +743,12 @@ execution is a thin wrapper in `slurm/` around the same script, never separate l
       +$34.8k vs +$46.0k). Final section of `notes/vintage_comparison_2026-09-21.md`.
       Recommendation in `notes/vintage_comparison_2026-09-21.md`: adopt the two-vintage match together with
       this ranking, in one cluster run, before results are final.
-- [x] SUPERSEDED (merge 09-15, Vendela's version kept): Anna's ATTOM side restructure (Anna: "one ATTOM file and merge"; the
-      per-state wide value files and the 27 one-year merges were swapping a 16 GB laptop).
-      `build/attom_stata.py` (one `attom_stata` switch in `master.do`, replaces `parquet_dta`,
-      `attom_value_wide`, `attom_value_dta`) writes `build/attom_links.dta` (7.1M NFIP properties,
-      all sample states: assigned ATTOM ID as an integer, match tier, Builty flags) and
-      `build/attom_value.dta` (assigned ATTOM ID x year, 2009-2025, market value in 2023 $,
-      ~79M rows / 0.8 GB). `complete.do` merges each once, the value after the sample
-      restriction. `complete.do` on the new files reproduces the 09-14 analysis set exactly
-      (same 29.2M rows, same matched / Builty counts; the value file equals the old wide
-      files on every assigned ID x year). Upstream, `nfip_attom.py` picks the value with a
-      filtered join instead of a per-property subquery (LA output identical, 0 rows differ),
-      and `run_property_matching.sh` step 3 now matches permits against the geocoded panel
-      instead of the raw extract, so the 40 GB FL/TX raw files are never read after step 1.
-      Cost, measured on LA against the raw input with today's permits: 2 of 1,549 permit
-      matches are lost (218 Plant Rd, Houma, exact; 8312 Lake Park Dr, Denham Springs,
-      Jaro-Winkler) because the panel keeps one address spelling per property-year
-      (`attom_geocode.py` takes the max) and the spelling that matched sits on another raw
-      row; one of the two properties is NFIP-linked, so one Builty flag leaves the LA links
-      at the next rerun. `builty_built_at_permit` becomes missing rather than 0 where ATTOM
-      has no year built (the flag is not on the panel). Everything else in the step 3
-      outputs is identical. Anna's call whether 0.1% is worth the raw dependency; to go
-      back, point step 3's `--attom` at `RAW_ATTOM` again. Takes effect on the cluster at
-      the next step 3-4 run; the production link parquets are unchanged.
-      `attom_value_wide.py` and `parquet_dta.py` are in `build/archive/`; the Dropbox folders
-      `build/attom_value_wide/` and `build/nfip_attom_property/*.dta` are no longer read.
-      `attom_stata.py` is in `build/archive/`; `parquet_dta.py` stays in `build/`; the `nfip_attom.py`
-      filtered join and the step-3 geocoded-panel read in `run_property_matching.sh` were kept.
 - Don't save `master.do` or a running do-file while a batch job launched from it is running: Stata
   reads do-files incrementally and picks up a shifted byte offset (killed a run again 09-15).
 - `complete.do` extract: the 10% draw to `analysis/extracts/500M_subsample.dta` is not seeded.
-- [x] Anna, 2026-09-07: reviewed the 09-03 matching changes; matching resubmitted on the cluster for
-  FL LA NJ TX from step 3 (`--from 3`, cached geocode + NFHL reused). `master.do` default `states` is
-  now FL LA NJ TX (20-state list kept in a comment). New since 09-06: `clean_builty.do` keeps elevated
-  new construction with `new_construction` / `retrofit` flags (retrofit counts unchanged);
-  `geocode_builty.py` returns block group + coordinates for every permit; `attom_builty.py` backfills
-  coordinates, block group and NFHL zone for Builty-elevated houses ATTOM could not place;
-  `nfip_attom.py` coalesces the block group and carries `builty_retrofit`, `builty_new_construction`,
-  `builty_geo_backfilled`; `complete.do` keeps those plus `match_tier_number`.
 - [x] Claude change 09-10: state sample settled (issue #16, Vendela 09-08): `states` is FL LA TX; NJ dropped for lack of
   Builty coverage. The 09-08 six-state widening (NC NY) is reverted; NC and NY link files on disk
   are the stale Aug 17 versions and are not used.
-- [x] Claude change 09-15: Builty cost first cleaned in `complete.do` with a $1k-$1m window; superseded
-      the same day by the permit-type screen in `clean_builty.do` (section 0).
-      `histograms.do` now draws both panels from `analysis.dta` on one x-axis.
-- [x] Claude change 09-10 (done 09-14, redone 09-15 with the loose rungs): rerun for the 09-10 pipeline changes (issues #23-#26), in order:
-  `clean_nfip_claims` (adds `claim_icc`; note the `stop` Vendela left before the claims cap) →
-  `merge_nfip_fma` (carries `claim_icc`, `hmgp_n_properties`) ← `prep_fma` (HMGP county counts);
-  on the cluster, matching from step 3 for FL LA TX (`FROM_STEP=3 sbatch --array=3,5,17
-  code/slurm/submit_property_matching.sh`) so `builty_project_value` / `builty_funding_type` reach
-  the link files, then copy `nfip_attom_property/*.parquet` back → `parquet_dta` → `attom_value`
-  (new $10k floor) → `attom_value_dta` → `complete` (now writes `analysis.dta` and
-  `analysis_with_diagnostics.dta`) → `summary_table`, `es_prices_mitigation`. `complete.do` fails on
-  the current link files because they lack the two new Builty columns. LA steps 3-4 were run locally
-  on 09-10 as a test of the Python changes (scratch output, not copied to Dropbox).
-
-- [ ] Claude change 09-21 (Anna: "help me revise and fill out" the deck): draft at
-      `notes/slides_2026-09-21/slides.tex`, figures it needs copied to `notes/slides_2026-09-21/figures/`
-      (the source PNGs stay in `output/figures`). Code edits, logged here per CONVENTIONS 9:
-      (a) `analysis/es_elevation.do`: axis titles are now "Years from permit" and "Effect on premium
-      (2023 $)" (claims and any-claim likewise); a cost-effectiveness block after the same-flood
-      regressions (pre-minus-post excess claim per flood year x share of the permitted homes'
-      county-years that are flood years, 30-year present value at FEMA's 7% BCA rate, against the median
-      declared permit cost of the permitted homes) writes sheet `npv` in `output/tables/es_elevation.xlsx`;
-      the `q6_npv` sheet of the six-questions workbook is superseded by it. (b) new scratch
-      `descriptives/scratch/summary_table_slides.do` (run by hand): the slide's layout, medians, All /
-      Pre-FIRM / Post-FIRM, on the SFHA analysis sample, to `output/tables/summary_table_slides.xlsx`;
-      the pipeline `summary_table.do` is untouched (Vendela's). Claude change 09-22 (Anna: the slide
-      table is the desired summary table): it is now `descriptives/summary_table.do`, run from
-      `master.do`, writing `output/tables/summary_table.xlsx`; the means table is archived as
-      `descriptives/archive/summary_table_means.do`. Same-day check: every number reproduces by an
-      independent collapse; `post_firm` is not constant within property (58,127 property-years
-      switch), the scripts take the last year, so the Pre/Post columns move by a few thousand
-      properties under the first-year rule (Anna to pick); the deck's pre-FIRM loss ratio was
-      typed 1.27, table says 1.265, slide corrected to 1.26. (c) new scratch
-      `descriptives/scratch/nfip_claims_timeseries.do` (run by hand): NFIP claims paid by year of loss,
-      all policies nationwide, 2023 $, from the raw claims CSV, to `output/figures/nfip_claims_by_year.{png,gph}`
-      for the motivation section ($126.8bn over 1978-2025; 2005 $27bn, 2017 $13bn, 2012 $12bn).
-      Slide numbers (SFHA sample, 3,291,652 properties): median premium $644 (pre-FIRM $888, post $574);
-      claims/premiums 1.07 (1.27 / 0.82); median cumulative claims among claimants $82.6k; elevated ex
-      ante 450,281; harmonized retrofit events 4,993 (3,543 / 1,450); median declared retrofit cost
-      $145.9k. Still open for the deck: motivation figures for annual U.S. flood losses (NOAA) and the
-      Wing et al. (2022) projection; whether the histogram frame or the cost-vs-claims scatter frame
-      carries the "elevation is often worth it" point; the raw national policy file is online-only in
-      Dropbox, so the policy count and coverage on the Setting slide are FEMA's published figures.
-
-- [ ] Claude change 09-22 (Anna: "do the by source split"): `analysis/es_elevation.do` section 4 runs
-      the same event study with one elevation source treated at a time against all never-elevated
-      homes, writing `output/figures/es_elevation_{premium,claim,any_claim}_{permit,flip,icc}.{png,gph}`
-      and a three-panel `_by_source` figure per outcome; the pooled sections 1-3 are unchanged. Treated
-      homes in cohorts 2012-2022: permit 1,573, flip 490, ICC 741. Result: the pooled premium drop is the
-      flip and ICC homes (flip -$140 to -$210 from t+1, ICC -$260 falling to -$720 by t+5, both with
-      a downward pre-trend); permit homes show no premium change (+$3 to +$22, t+5 -$105). The pooled
-      +$46k claim spike at t0 is the ICC homes alone (+$125k at t0, the year of loss by construction;
-      flip and permit homes show nothing at t0). No source shows claims below the normal pre-years after
-      the event. Open: whether to re-date ICC events (year of loss + 1) and drop flip homes from the
-      claims event study, in `complete.do`; see the deck comments.
 
 - [ ] Claude change 09-22 (Anna: "restore it under permit definition", then "a new script that just
       does the same-flood numbers"): the same-flood comparison and cost effectiveness now live in
@@ -758,25 +806,6 @@ killed-but-likely file were in the session scratchpad, rebuild from `clean/built
       EC-only permits; also a street named "Raising Hill Dr" trips the act regex. Hand-label ~300
       survivors and ~300 killed-but-likely in FL for a precision/recall number before and after. Any
       change here forces matching steps 3-4 to rerun. Deferred until the ATTOM permit-data quote is in.
-- [ ] Claude change 09-30 (Anna: size the ATTOM permit sample, run the Builty screen on it, compare
-      counts in the same county): the sample in `raw/ATTOM sample permits/` is one 901 MB parquet,
-      9.3M permits in five counties; the only FL LA TX county is Duval, FL (4,221,239 permits,
-      1984-2026, 87% carry an ATTOMID). Two test scripts, run by hand, not in `master.do`:
-      `build/alternates/attom_permits_sample.py` writes `data/alternates/attom_permits/attom_permits_12031.dta`
-      (local, 2.2 GB, 33 variables, owner mailing block and names dropped) and reshapes the 14,578
-      elevation candidates (same net as `extract_builty.py`) into the Builty raw layout, so the
-      unmodified `clean_builty.do` runs on them from `data/alternates/attom_permits/root`;
-      `build/alternates/attom_permits_compare.py` writes `output/tables/attom_permits_vs_builty_duval.xlsx`.
-      Result: ATTOM 160 permits on 143 addresses survive the screen, Builty 32 permits on 17 addresses.
-      Hand read of every survivor: ATTOM 30 permits on 24 houses are a house raised (19%), 9 are
-      elevated new builds, 118 are not elevations (mostly the city's "elevation certificate required"
-      stamp on additions and mobile homes, and raised slabs); Builty 1 house (1908 N 1st St,
-      Jacksonville Beach, 2011), the other 31 permits are on Raising Hill Dr. Builty's City of
-      Jacksonville feed (1.16M permits) appears to carry only status, type and address in DESCRIPTION, no work
-      text (inferred from the candidates; the raw parquet is online-only), while ATTOM carries the
-      text for 83% of rows; in Jacksonville Beach it is the reverse (Builty 58.8k permits, ATTOM 34.9k, thin before 2017), and the
-      one Builty house is not in ATTOM. Layout changes and screen proposals for ATTOM are in the
-      docstring of `attom_permits_sample.py` and the 09-30 session summary; nothing in the pipeline changed.
 
 - [ ] Claude change 10-02 (Anna's to-do list: rerun the elevation descriptives with the ATTOM permit
       data, redo the pipeline with ATTOM in Builty's place, check whether Builty and ATTOM find the same
@@ -887,24 +916,6 @@ killed-but-likely file were in the session scratchpad, rebuild from `clean/built
       restrict to FMA downstream -- done 09-08 (`clean_fma.do` keeps every program, `programarea` is
       the flag; `prep_fma.do` restricts to FMA/SRL for the ZIP and county files). 09-10: the county
       file also carries `hmgp_n_properties`, merged onto the panel for the HMA probability below.
-- [x] Claude change 09-10: harmonized elevation variable (issue #25) -- built in `complete.do` Section 3, 09-10:
-      `elevation` = NFIP flag flips 0 -> 1 or an ICC payment (`claim_icc`, new in
-      `clean_nfip_claims.do`) or a Builty retrofit permit; `elevation_year`, `elevation_source`
-      (0 none / 1 NFIP / 2 Builty / 3 both), `elevation_funded` (grant named in the permit text,
-      Builty elevations only); `hma_p_fma`, `hma_p_hmgp` = grant-elevated properties per NFIP-insured
-      property in the county (soft HMA signal until the FOIA property lists arrive). On the LA 10%
-      extract: 97 Builty-only, 12 NFIP-only, 0 both -- the sources barely overlap, worth a slide.
-      Open: the ICC signal is untested until the claims rerun; whether to treat `elevated == 1` at
-      first observation (never flips) as a pre-sample elevation.
-- [x] Claude change 09-10: Builty elevation cost on the panel (issue #24) -- `builty_project_value` (2023 $) and
-      `builty_funding_type` ride from `clean_builty` through `attom_builty.py` → `nfip_attom.py` →
-      `complete.do`; land with the step 3-4 rerun. Only FL and TX permits report a value (1,375 and
-      282 of the retrofit permits); LA reports none.
-- [x] Claude change 09-10: `analysis.dta` declutter (issue #23) -- `complete.do` now saves `analysis_with_diagnostics.dta`
-      (everything) and then drops `builty_new_construction`, `match_tier_number`,
-      `builty_geo_backfilled`, `builty_per_100`, `builty_funding_type`, `n_nfip_county`,
-      `attom_market_value_total`, `attom_value_year` and the source-specific elevation flags before
-      saving `analysis.dta`. `builty_covered_strict` stays because `es_prices_mitigation.do` uses it.
 - [ ] Claude change 09-10: LA construction year (issue #26): 59% of LA single-family ATTOM properties (783k of 1.33M)
       have no year built (TX 4.5%, FL 0.3%); NFIP properties all have one. The ladder already uses
       the year where both sides have it and falls to tier 15 (block group x zone, no year) only for
@@ -940,20 +951,10 @@ killed-but-likely file were in the session scratchpad, rebuild from `clean/built
       exist on the cluster if ever needed. Every recovered house carries `loose_key` or
       `jaro_winkler` in `builty_attom_match_tier` (diagnostics file), so exact-only results are
       one filter away.
-- [ ] Claude change 09-10: Builty → ATTOM → NFIP loss (issue #26 deck note): where the drop happens and why is written
-      up in `notes/deck_notes_2026-09-10.md`; add the tab to the deck.
 - [ ] Keep unfunded/denied/withdrawn applications with a `funded` flag instead of dropping them,
       so self-financed elevations can be measured (Builty elevation with no grant match). Flag
       local recovery programs (e.g. NYC Build It Back, `funding_type == 5` in `clean_builty.do`)
       before calling an elevation self-financed.
-- [x] Builty → ATTOM → NFIP frequency loss (Anna; diagnosed 2026-09-03, fixed 2026-09-06). Of 9,853
-      Builty elevations, 7,089 matched an ATTOM address and 5,576 reached an NFIP property.
-      (a) NYC address normalization: dropped 09-07 when NY left the sample (NY stays out, 09-10).
-      (b) Done: `geocode_builty.py` geocodes every permit (4,922 of 5,945 get a block group);
-          `attom_builty.py` backfills coordinates, block group and NFHL zone (`--nfhl`) for matched
-          houses ATTOM could not place; `nfip_attom.py` coalesces the block-group key so they enter
-          tiers 1-4. `match_tier_number` and `builty_geo_backfilled` are on the panel. Check the
-          step-3 "backfilled" line and step-4 tier counts in the cluster logs when the rerun lands.
 - [ ] Tighten the Builty coverage threshold (currently any permit in the county-year). Options, in
       order of effort: (a) DONE 2026-09-07, floor still to choose: `clean_builty_coverage_rate.py` adds
       `attom_n_sf`, `builty_per_100`, `builty_covered_strict` (default floor 1 per 100) to
@@ -1026,9 +1027,6 @@ killed-but-likely file were in the session scratchpad, rebuild from `clean/built
       (rerun from there) so the check runs in Stata, and define a certificate-validated NFIP or ICC
       elevation (flag flip or ICC payment with a rise of 3 ft or more in the same window) as a
       candidate fourth source; treat the plain flip as a rating event, not an elevation.
-- [ ] Further sample restrictions (SFHA, FMA eligibility): decided 09-15 that `complete.do` restricts
-      nothing; coverage and `attom_matched` are flags and the analysis scripts apply the sample rule.
-      Any future restriction goes there too, leaving `analysis.dta` as the flagged universe.
 - [x] Deflate ATTOM property values -- done 2026-09-06 (wide file), replaced 09-15 by the long
       `attom_value.py` build described in section 0. Cleaning unchanged: zeros, values below $10,000
       nominal and above $100M set to missing, CPI base 2023. Checked 09-15: no negatives, real medians
@@ -1037,45 +1035,10 @@ killed-but-likely file were in the session scratchpad, rebuild from `clean/built
 
 ## 4. Descriptives — empirical facts (Claude change 09-15)
 
-- [ ] Claude change 09-15: `descriptives/scratch/empirical_facts_six_questions.do` answers the six
-      empirical-facts questions (adoption per 1,000 at-risk homes by prior claims / RL status;
-      adoption by within-county x SFHA value quintile; permit cost in dollars and as a share of
-      pre-permit value, HMA total cost and federal share kept apart; county FMA dollars vs
-      repetitive-loss and loss shares and by county value; permit hazard by years since a major
-      claim vs grant obligation timing; premium and claims event studies plus a same-flood
-      comparison). Scratch script, run by hand (invocation in its banner); not in `master.do`.
-      Writes `output/tables/empirical_facts_six_questions.xlsx` and `output/figures/q1_*` to `q6_*`.
-      Event = Builty retrofit permit; denominators = ATTOM-linked homes in strictly covered
-      county-years, 2010-2024. Open: prior claims are panel-observed (2009 on) only; the
-      same-flood comparison uses a 5% control draw.
-- [x] Claude change 09-16: event studies (Vendela 09-15). Reference period is a `ref_period` local
-      (= -1, was -2) in `empirical_facts_six_questions.do` (Q6) and `es_premium_elevation.do`;
-      matrices carry all 11 periods with the reference row at zero. Figure notes removed
-      (sample and spec go on the design slide). Both scripts remapped to the 09-15 panel names
-      (`elevation_retrofit`, `elevation_source` 3 = Builty, `elevation_year`, `elevation_cost`,
-      `property_value`); Q4 and Q5 read `hma_spend` / `hma_n_properties` (all programs, no
-      FMA-HMGP split) and `clean/hma_elevation.dta`. Premium result at t = -1: pooled
-      post-permit change +$8 a year (SE $20), no drop.
-- [ ] Claude change 09-16: cost effectiveness (Vendela 09-15) -- Q6 writes sheet `q6_npv`: annual
-      claims saving = mean claim coefficient over t-5..t-2 minus t+1..t+5 (flood year t-1 excluded,
-      so independent of the reference period), NPV over 30 years at 0.93, against the median permit
-      valuation. Confirm the discount rate against FEMA's BCA rate. 09-16 rerun: the event-study
-      saving is -$227 a year (post years equal the normal pre years; floods are too rare inside the
-      window), NPV -$2.7k. Same-flood version (second block of the sheet): saving per flood year
-      $52,140 (pre minus post excess claim), flood-year share of permitted homes' county-years
-      5.5%, expected saving $2,881 a year, NPV $33.9k against a median permit valuation of
-      $213.9k: NPV/cost 0.16, payback 74 years. Same direction as Hovekamp and Wagner (2023): ex post
-      retrofits do not pay on avoided claims alone. Open: the permit valuation median (FL/TX job
-      values) may include rebuilds, and the pre-permit excess claim includes the triggering flood.
-- [x] Claude change 09-16: elevations per insured home by state (Vendela 09-15, issue #13) -- five
-      "Analysis sample" columns in `elevations_by_state.xlsx` from `analysis.dta` (SFHA homes in
-      covered county-years): events per 1,000 homes LA 2.9 (1,734 / 601,794), TX 2.4 (1,233 /
-      516,758), FL 1.1 (2,284 / 2,173,100). About 0.1-0.3 percent, an order of magnitude above the
-      0.01 percent worry from the 09-03 meeting.
 - [x] Claude change 09-17: `analysis/es_elevation.do` (Vendela's slide note: a defensible event study
       in the analysis folder). Switch `es_elevation` in `master.do`, off by default. Writes
       `output/figures/es_elevation_{premium,claims,any_claim,same_flood}.{gph,png}`,
-      `output/tables/es_elevation.xlsx`, log in `output/logs/`. Design: interaction-weighted (Sun and
+      `output/tables/es_elevation.xlsx` (no log since 12-08). Design: interaction-weighted (Sun and
       Abraham) built in `reghdfe`, since `eventstudyinteract` and `coefplot` are not installed;
       cohort-specific event-time coefficients averaged with cohort shares, weights treated as fixed
       in the SE. Treated = Builty permit homes, permit years 2012-2022 (the 2025 cohort, the largest,

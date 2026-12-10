@@ -124,5 +124,4 @@ twoway (rcap lo hi floor_height, lcolor("`blue'")) ///
     xlabel(-4 "≤ -4" -3 "-3" -2 "-2" -1 "-1" 0 "0" 1 "1" 2 "2" 3 "3" 4 "4" 5 "5" 6 "6" 7 "7" 8 "≥ 8", nogrid) ///
     graphregion(color(white)) plotregion(color(white)) legend(off) ///
     xtitle("Lowest floor elevation relative to BFE (ft)") ytitle("Mean claims paid per home per year (2023 \$)") 
-graph save   "`output'/figures/claims_by_floor_height_all.gph", replace
 graph export "`output'/figures/claims_by_floor_height_all.png", width(2000) replace

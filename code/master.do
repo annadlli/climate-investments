@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Anna Li and Vendela Norman
-Date: 2026-10-02
+Date: 2026-12-09
 
 Description: Runs the data-construction pipeline for the climate-investments
     project.
@@ -21,6 +21,11 @@ if "`c(username)'" == "anna" {
     local data "/Users/anna/Library/CloudStorage/Dropbox/Flooding/Empirical/Data"
     local python "/opt/anaconda3/bin/python"
 }
+else if "`c(username)'" == "vendelanorman" {
+    local code "/Users/vendelanorman/Documents/Econ_PhD/Projects/climate-investments/code"
+    local data "/Users/vendelanorman/Library/CloudStorage/Dropbox/Flooding/Empirical/Data"
+    local python "/usr/local/bin/python3"
+}
 else {
     local code "/Users/vendelasolvindnorman/Documents/Econ_PhD/Projects/climate-investments/code"
     local data "/Users/vendelasolvindnorman/Library/CloudStorage/Dropbox/Flooding/Empirical/Data"
@@ -28,7 +33,7 @@ else {
 }
 
 * --- Derived (same for everyone) ---
-local output "`code'/../output" 
+local output "`data'/../output"
 
 * -----------------------------------------------------------------------------
 * Locals
@@ -76,16 +81,20 @@ local merge_datasets                    = 0 // runs all of the torch scripts exc
 local parquet_dta                       = 0 // convert parquet file to Stata
 local attom_value                       = 0 // ATTOM market value for matched properties, every year, 2023 $ (after parquet_dta)
 local attom_value_dta                   = 0 // one Stata copy of the value files
-local complete                          = 0 // compile final analysis dataset 
+local permit_homes                      = 0 // elevation-permit addresses with matched ATTOM property and house characteristics
+local impute_elev_cost                  = 0 // clean permit job values and impute missing elevation costs
+local complete                          = 1 // compile final analysis dataset 
 
 // iv) Descriptives
 local summary_table                     = 0 // create summary statistics table
 local histograms                        = 0 // histograms of cumulative claims and elevation project cost
 local claims_by_floor_height            = 0 // paid claims by lowest floor minus base flood elevation, every home with a certificate value 
+local wordcloud                         = 0 // word cloud of the screened ATTOM elevation permit descriptions 
 
 // v) Analysis
 local es_elevation                      = 0 // event study of premium and claims around the elevation permit
 local same_flood_claims                 = 0 // claims of permitted homes before and after the permit vs never-elevated homes in the same flood; cost effectiveness
+local elevation                         = 0 // estimating causal effect of elevation on claims and premiums
 
 * -----------------------------------------------------------------------------
 * Section 2: Run code    
@@ -181,6 +190,12 @@ if `attom_value_dta' == 1 {
         --input "`data'/build/attom_value/*_attom_value.parquet" ///
         --output "`data'/build/attom_value/attom_value.dta"
 }
+if `permit_homes' == 1 {
+    shell `python' "`code'/build/permit_homes.py" --data "`data'" --states "`states'"
+}
+if `impute_elev_cost' == 1 {
+    do "`code'/build/impute_elev_cost.do" "`data'"
+}
 if `complete' == 1 {
     do "`code'/build/complete.do" "`data'" "`states'"
 }
@@ -195,6 +210,10 @@ if `histograms' == 1 {
 if `claims_by_floor_height' == 1 { 
     do "`code'/descriptives/claims_by_floor_height.do" "`data'" "`output'"
 }
+if `wordcloud' == 1 {
+    shell `python' "`code'/descriptives/create_attom_elevation_wordcloud.py" ///
+        --data "`data'" --output "`output'/figures/attom_elevation_wordcloud.png" --states "`states'"
+}
 
 // v) Analysis
 if `es_elevation' == 1 { 
@@ -202,4 +221,7 @@ if `es_elevation' == 1 {
 }
 if `same_flood_claims' == 1 {
     do "`code'/analysis/same_flood_claims.do" "`data'" "`output'"
+}
+if `elevation' == 1 { 
+    do "`code'/analysis/elevation.do" "`data'"
 }

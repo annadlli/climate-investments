@@ -16,8 +16,6 @@ local ref_period = -1
 local blue "23 107 135"
 local opts graphregion(color(white)) plotregion(color(white))
 
-cap log close bridge
-log using "`output'/logs/es_claims_spec_bridge.log", replace text name(bridge)
 
 use state property_id policy_year flood_zone claim elevation_retrofit elevation_source ///
     elevation_year attom_matched censusblockgroupfips using "`data'/analysis/analysis.dta", clear
@@ -134,8 +132,6 @@ preserve
             subtitle("`s'", size(medium) color(gs4)) name(g_`s', replace)
     }
     graph combine g_A g_B g_C g_D, rows(1) ycommon xsize(16) ysize(4) graphregion(color(white))
-    graph save   "`output'/figures/es_claims_spec_bridge.gph", replace
     graph export "`output'/figures/es_claims_spec_bridge.png", width(3200) replace
 restore
 
-log close bridge

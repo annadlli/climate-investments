@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman
-Date: 2026-09-02
+Date: 2026-12-09
 
 Description: Cleans the FEMA NFIP redacted policies data, restricting to 
     single-family residential policies.
@@ -39,13 +39,10 @@ foreach st of local states {
     * Rename
     ren (propertystate reportedzipcode elevatedbuildingindicator primaryresidenceindicator ///
         postfirmconstructionindicator ratedfloodzone totalinsurancepremiumofthepolicy ///
-        policycost totalbuildinginsurancecoverage) ///
+        policycost totalbuildinginsurancecoverage totalcontentsinsurancecoverage ///
+        elevationdifference lowestfloorelevation) ///
         (state zipcode elevated primary_residence post_firm flood_zone premium ///
-        policy_cost coverage_building)
-
-    // 10-15 revision: keep the elevation-certificate fields (agreed 09-23)
-    ren (elevationdifference lowestfloorelevation) (elevation_difference lowest_floor_elevation)
-    destring elevation_difference lowest_floor_elevation, replace force
+        policy_cost coverage_building coverage_contents elevation_difference lowest_floor_elevation)
 
     * Create additional variables
     // i) Policy year 
@@ -69,7 +66,8 @@ foreach st of local states {
     }
 
     * Destring variables 
-    destring elevated primary_residence post_firm premium policy_cost coverage_building, replace
+    destring elevated primary_residence post_firm premium policy_cost coverage_building ///
+        coverage_contents elevation_difference lowest_floor_elevation, replace
 
     * Drop if property cannot be identified 
     drop if mi(censusblockgroupfips) | mi(originalconstructiondate) | mi(originalnbdate)
@@ -86,12 +84,15 @@ foreach st of local states {
     foreach var in premium policy_cost {
         replace `var' = . if `var' <= 0
     }
+    // iv) Coverage can't exceed 250k 
+    replace coverage_building = 250000 if coverage_building > 250000
+    gen coverage_max = coverage_building == 250000 if !mi(coverage_building) // max coverage variable 
 
     * Deflate nominal variables to 2023 dollars
     ren policy_year year
     merge m:1 year using "`data'/clean/cpi.dta", keep(1 3) keepusing(cpi) nogen
     ren year policy_year
-    foreach var in premium policy_cost coverage_building {
+    foreach var in premium policy_cost coverage_building coverage_contents {
         replace `var' = `var' / cpi
     }
     drop cpi
@@ -110,7 +111,7 @@ foreach st of local states {
     keep property_id state countycode nfipratedcommunitynumber zipcode censustract ///
         censusblockgroupfips construction_year policy_year flood_zone elevated ///
         primary_residence originalnbdate originalconstructiondate sfha post_firm ///
-        premium policy_cost coverage_building risk_rating_2 ///
+        premium policy_cost coverage_building coverage_contents coverage_max risk_rating_2 ///
         elevation_difference lowest_floor_elevation // 
 
     * Label 
@@ -133,13 +134,15 @@ foreach st of local states {
     label var premium                  "Total insurance premium (2023 $)"
     label var policy_cost              "Policy cost incl. fees and surcharges (2023 $)"
     label var coverage_building        "Building insurance coverage (2023 $)"
+    label var coverage_contents        "Contents insurance coverage (2023 $)"
+    label var coverage_max             "Building coverage at the $250k NFIP maximum"
     label var risk_rating_2            "Priced under Risk Rating 2.0"
     label var elevation_difference     "Elevation certificate: lowest floor minus base flood elevation (ft)" // 
     label var lowest_floor_elevation   "Elevation certificate: lowest floor elevation (ft)" // 
 
     * Save
     order state property_id policy_year construction_year post_firm sfha primary_residence ///
-        elevated risk_rating_2 premium policy_cost coverage_building
+        elevated risk_rating_2 premium policy_cost coverage_building coverage_contents coverage_max
     order originalconstructiondate censusblockgroupfips originalnbdate, last
     sort state property_id policy_year
     compress 

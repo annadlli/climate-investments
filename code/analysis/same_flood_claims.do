@@ -19,8 +19,6 @@ local opts graphregion(color(white)) plotregion(color(white))
 
 set seed 20260917
 
-cap log close same_flood
-log using "`output'/logs/same_flood_claims.log", replace text name(same_flood)
 
 
 * =============================================================================
@@ -171,7 +169,6 @@ preserve
         xtitle("") ytitle("Paid claim (thousands of 2023 \$), vs never-elevated neighbors") ///
         `opts' legend(off) name(g_usd, replace)
     graph combine g_any g_usd, rows(1) graphregion(color(white))
-    graph save   "`output'/figures/same_flood_claims.gph", replace
     graph export "`output'/figures/same_flood_claims.png", width(2400) replace
 restore
 
@@ -186,4 +183,3 @@ preserve
     export excel using "`output'/tables/same_flood_claims.xlsx", sheet("raw_means", replace) firstrow(variables)
 restore
 
-log close same_flood

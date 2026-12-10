@@ -26,7 +26,7 @@ merge m:1 originalconstructiondate censusblockgroupfips originalnbdate ///
 * Merge NFIP claims data 
 ren policy_year year_loss
 merge 1:1 originalconstructiondate censusblockgroupfips originalnbdate year_loss ///
-    using "`data'/clean/nfip_claims_panel.dta", keep(1 3) keepusing(claim_cb claim_icc claim_over_coverage) nogen
+    using "`data'/clean/nfip_claims_panel.dta", keep(1 3) keepusing(claim_cb claim_icc icc claim_over_coverage) nogen
 ren year_loss policy_year
 
 * Merge in HMA grant data
@@ -42,7 +42,7 @@ merge m:1 countycode using "`data'/clean/hma_county.dta", keep(1 3) ///
 * -----------------------------------------------------------------------------
 
 * Set missings to 0   
-foreach var in claim_cb claim_icc claim_over_coverage nfip_rl nfip_srl hma_n_properties hma_spend { 
+foreach var in claim_cb claim_icc icc claim_over_coverage nfip_rl nfip_srl hma_n_properties hma_spend { 
     replace `var' = 0 if mi(`var')
 }
 
@@ -72,6 +72,7 @@ label var cumulative_claims  "Cumulative claims paid, building + contents (2023 
 label var rl                 "Repetitive-loss property"
 label var srl                "Severe-repetitive-loss property"    
 label var claim_icc          "Increased Cost of Compliance paid (2023 $)" 
+label var icc                "Increased Cost of Compliance payment in the policy year"
 label var nfip_flip          "Year of change in NFIP elevation status"
 label var nfip_icc           "Year of first ICC payment"
 label var claim_collision    "Property id shared by several structures (payout exceeded coverage)"
@@ -79,8 +80,8 @@ label var claim_collision    "Property id shared by several structures (payout e
 * Save
 sort state property_id policy_year
 order state property_id policy_year construction_year post_firm sfha primary_residence ///
-    elevated risk_rating_2 rl srl premium policy_cost coverage_building claim ///
-    cumulative_claims claim_icc nfip_flip nfip_icc claim_collision
+    elevated risk_rating_2 rl srl premium policy_cost coverage_building coverage_contents coverage_max claim ///
+    cumulative_claims claim_icc icc nfip_flip nfip_icc claim_collision
 order zipcode censusblockgroupfips property_id_state, last
 compress 
 save "`data'/build/nfip_hma_panel.dta", replace

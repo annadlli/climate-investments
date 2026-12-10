@@ -85,5 +85,4 @@ foreach st in FL LA TX {
         name(g_`st', replace)
 }
 grc1leg g_FL g_LA g_TX, rows(1) ycommon xsize(12) ysize(4.5) graphregion(color(white)) legendfrom(g_FL) position(6)
-graph save   "`output'/figures/permit_coverage_by_year.gph", replace
 graph export "`output'/figures/permit_coverage_by_year.png", width(3000) replace

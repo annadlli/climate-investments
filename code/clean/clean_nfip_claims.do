@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman
-Date: 2026-09-15
+Date: 2026-12-09
 
 Description: Cleans the FEMA NFIP redacted claims data. 
 
@@ -75,14 +75,15 @@ replace claim_building = amountpaidonbuildingclaim if mi(claim_building) | claim
 replace claim_contents = amountpaidoncontentsclaim if mi(claim_contents) | claim_contents < 0
 drop amountpaidonbuildingclaim amountpaidoncontentsclaim
 
+* Create additional variables
+egen claim_cb = rowtotal(claim_building claim_contents) // total claims across building + contents
+
 * Deflate nominal variables
-foreach var in claim_building claim_contents claim_icc property_val_nfip coverage_building coverage_contents { 
+foreach var in claim_building claim_contents claim_cb claim_icc property_val_nfip ///
+    coverage_building coverage_contents { 
     replace `var' = `var' / cpi if !mi(`var') & !mi(cpi)
 }
 drop cpi
-
-* Create additional variables
-egen claim_cb = rowtotal(claim_building claim_contents) // total claims across building + contents
 
 * Drop rejected and uncashed claims 
 drop if claim_cb <= 0 // rejected or uncashed
@@ -102,12 +103,16 @@ foreach var in claim_building claim_contents claim_cb claim_icc {
 bys property_id year_loss (dateofloss): keep if _n == 1
 isid property_id year_loss
 
+* Create additional variables
+gen icc = claim_icc > 0 // increased cost of compliance claim
+
 * Flag and correct buildings with claims above coverage
 gen claim_over_coverage = claim_cb > coverage_building + coverage_contents if !mi(coverage_contents)
 replace claim_cb = coverage_building + coverage_contents if claim_over_coverage == 1
 
 * Drop additional variables 
-drop dateofloss numberoffloors buildingdeductiblecode buildingdamageamount buildingreplacementcost
+drop dateofloss numberoffloors buildingdeductiblecode buildingdamageamount buildingreplacementcost ///
+    coverage_building coverage_contents
 
 * Label variables
 label var state                    "State"
@@ -116,15 +121,14 @@ label var censusblockgroupfips     "Census block group"
 label var property_id              "Approximate property ID"
 label var flood_zone               "NFIP rated flood zone"
 label var year_loss                "Year of loss"
-label var claim_building           "Net amount paid on building claim (2023 $)"
-label var claim_contents           "Net amount paid on contents claim (2023 $)"
-label var claim_cb                 "Total net amount paid, building + contents (2023 $)"
+label var claim_building           "Amount paid on building claim (2023 $)"
+label var claim_contents           "Amount paid on contents claim (2023 $)"
+label var claim_cb                 "Total amount paid, building + contents (2023 $)"
 label var claim_over_coverage      "Payout exceeded building + contents coverage (id shared by several structures)"
 label var n_records                "Claim payment records in the property-year"
-label var claim_icc                "Net Increased Cost of Compliance payment (2023 $)" 
+label var claim_icc                "Increased Cost of Compliance payment (2023 $)" 
+label var icc                      "Increased Cost of Compliance payment in the property-year"
 label var property_val_nfip        "Building property value (NFIP, 2023 $)"
-label var coverage_building        "Building insurance coverage (2023 $)"
-label var coverage_contents        "Contents insurance coverage (2023 $)"
 label var originalconstructiondate "Original construction date"
 label var originalnbdate           "Original new-business policy date"
 
@@ -145,7 +149,7 @@ collapse (sum) claim_cb ///
 
 * Label variables
 label var property_id              "Approximate property ID"
-label var claim_cb                 "Total net amount paid, all loss years (2023 $)"
+label var claim_cb                 "Total amount paid, all loss years (2023 $)"
 label var originalconstructiondate "Original construction date"
 label var censusblockgroupfips     "Census block group"
 label var originalnbdate           "Original new-business policy date"

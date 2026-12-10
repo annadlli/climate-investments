@@ -3,14 +3,17 @@ Authors: Anna Li
 Date: 2026-09-01
 edit 11-02: ATTOM permits in place of Builty (clean/permit_elevations.dta,
     retrofit addresses in the states given), PNG to attom_elevation_wordcloud.png
+edit 12-08: descriptions come from analysis/analysis.dta, one per home with
+    elevation_retrofit == 1, so the cloud shows the elevations the analysis uses
+    (whole-house lifts matched to an NFIP home), not every screened permit
 
-Word cloud of the screened ATTOM elevation descriptions, for showing the
-keyword filter caught what it was meant to.
+Word cloud of the permit descriptions of the elevated homes in the analysis
+dataset, for showing the keyword filter caught what it was meant to.
 
-One row per address. clean_permits.do collapses description with (firstnm), so
-this is the earliest permit at each address, not every permit.
+One row per home. permit_description joins the distinct permit texts at the
+address with |.
 
-Run by hand; write the PNG to output/figures/attom_elevation_wordcloud.png.
+Run from master.do (wordcloud switch); writes output/figures/attom_elevation_wordcloud.png.
 """
 
 
@@ -149,11 +152,23 @@ def draw_cloud(ranked, output: Path) -> None:
 
 def main() -> None:
     args = parse_args()
-    # edit 11-02: ATTOM file, retrofit addresses in the chosen states
-    frame = pd.read_stata(Path(args.data) / "clean" / "permit_elevations.dta",
-                          convert_categoricals=False)
-    frame = frame[frame["state"].isin(args.states.split()) & (frame["retrofit"] == 1)]
-    text = frame["description"].fillna("").astype(str)
+    # edit 12-08: the elevated homes of the analysis dataset, read in chunks (the panel is 12m rows)
+    keep = ["state", "property_id", "elevation_retrofit", "permit_description", "permit_subtype"]
+    parts = []
+    with pd.read_stata(Path(args.data) / "analysis" / "analysis.dta", columns=keep,
+                       convert_categoricals=False, chunksize=1_000_000) as reader:
+        for chunk in reader:
+            parts.append(chunk[(chunk["elevation_retrofit"] == 1) & chunk["state"].isin(args.states.split())])
+    frame = pd.concat(parts).drop_duplicates("property_id")
+
+    # The headline number: how many homes have a permit text that says "elevate". Counted on the raw
+    # description and permit type, before the clean-up below strips standard sentences; some permits
+    # (most of them in Texas) carry the elevation wording in the permit type and have no description.
+    raw = (frame["permit_description"].fillna("") + " " + frame["permit_subtype"].fillna("")).str.lower()
+    n_elevated = int(raw.str.contains(ELEVATION, regex=True).sum())
+
+    # one text per permit: split the joined descriptions, so the clean-up below works on each
+    text = frame["permit_description"].fillna("").astype(str).str.lower().str.split("|").explode().str.strip()
     # drop New Orleans record fields and standard permit conditions from the descriptions
     text = (text.str.replace(r"historical import type:.*$", "", regex=True)
                 .str.replace(r"^work descripton:\s*", "", regex=True)
@@ -161,8 +176,8 @@ def main() -> None:
                 .str.replace(r"no change in parking and no increase in livable area\.?", "", regex=True)
                 .str.replace(r"(all elevation permits )?requires? electrical and mechanical permits\.?", "", regex=True))
 
-    # The headline number: how many descriptions actually say "elevate".
-    n_elevated = int(text.str.lower().str.contains(ELEVATION, regex=True).sum())
+    # back to one text per home
+    text = text.groupby(level=0).agg(" ".join)
 
     ranked = word_counts(text, args.max_words)
     draw_cloud(ranked, Path(args.output))

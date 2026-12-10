@@ -22,8 +22,6 @@ set sortseed 1001 // Stata's launch sort seed, so the control draw is the same w
 
 set seed 20260917
 
-cap log close es_elevation
-log using "`output'/logs/es_elevation`sfx'.log", replace text name(es_elevation) 
 
 
 * =============================================================================
@@ -244,9 +242,9 @@ restore
 * 3 event-study figures
 * =============================================================================
 
-local title_premium   "Effect on premium (2023 \$)"
-local title_claim     "Effect on paid claim (2023 \$)"
-local title_any_claim "Effect on probability of a paid claim"
+local title_premium   "Premium (2023 \$)"
+local title_claim     "Paid claims (2023 \$)"
+local title_any_claim "Probability of paid claim"
 
 foreach y of local outcomes {
     preserve
@@ -261,10 +259,8 @@ foreach y of local outcomes {
             yline(0, lcolor(black) lwidth(thin)) ylabel(, nogrid) `opts' legend(off) /// removed gray lines
             xtitle("Years from permit") ytitle("`title_`y''") xlabel(-`window'(1)`window', nogrid)
 
-        graph save   "`output'/figures/es_elevation_`y'`sfx'.gph", replace 
         graph export "`output'/figures/es_elevation_`y'`sfx'.png", width(2000) replace
     restore
 }
 
-log close es_elevation
 } 

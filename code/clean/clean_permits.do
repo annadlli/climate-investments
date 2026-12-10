@@ -267,9 +267,9 @@ di "event year = issue year for " r(N) " addresses (no status history)"
 
 * Merge in CPI and deflate nominal variables to 2023 dollars on the issue year (when job value is declared)
 rename year year_event
-rename year_issued year
+gen year = cond(mi(year_issued), year_event, year_issued) // event year where the issue year is missing
 merge m:1 year using "`data'/clean/cpi.dta", keep(1 3) keepusing(cpi) nogen
-rename year year_issued
+drop year
 rename year_event year
 foreach var in project_value total_fees {
     replace `var' = `var' / cpi if !mi(`var') 

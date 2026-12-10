@@ -19,7 +19,7 @@ local dollars `=ln(1000)' "1k" `=ln(10000)' "10k" `=ln(100000)' "100k" `=ln(1000
 local bars percent width(0.5)
 local xaxis xscale(range(`=ln(1000)' `=ln(10000000)')) xlabel(`dollars', labsize(medlarge) nogrid) ///
     graphregion(color(white)) plotregion(color(white))
-local axis `xaxis' yscale(range(0 25)) ylabel(0(5)25, labsize(medlarge) nogrid) ///
+local axis `xaxis' yscale(range(0 35)) ylabel(0(5)35, labsize(medlarge) nogrid) ///
     ytitle("Percent of properties", size(medlarge))
 local blue "51 122 183"
 

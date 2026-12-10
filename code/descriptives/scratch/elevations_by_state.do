@@ -80,7 +80,6 @@ graph hbar attom_permits attom_permits_sfha_rest hma_hmgp hma_fma, over(order_al
     legend(order(1 "ATTOM elevation permits (retrofit addresses)" 2 "of which in an SFHA (current NFHL)" 3 "HMGP-funded" 4 "FMA-funded") ///
         cols(1) pos(3) ring(0) region(lcolor(white) fcolor(white)) size(small) symxsize(5)) ///
     ytitle("Elevated single-family properties", size(small))
-graph save   "`output'/figures/elevations_by_state_all.gph", replace
 graph export "`output'/figures/elevations_by_state_all.png", width(2400) replace
 
 * -----------------------------------------------------------------------------
@@ -301,6 +300,5 @@ graph hbar attom_permits attom_permits_sfha hma_hmgp hma_fma nfip_flip, over(ord
         5 "NFIP: elevated flag flips 0 to 1") ///
         cols(2) pos(6) ring(1) region(lcolor(white) fcolor(white)) size(small)) ///
     ytitle("Elevated single-family properties", size(small)) 
-graph save   "`output'/figures/elevations_by_state.gph", replace
 graph export "`output'/figures/elevations_by_state.png", width(2400) replace
 */
