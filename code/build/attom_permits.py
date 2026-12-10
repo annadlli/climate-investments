@@ -419,6 +419,13 @@ def first_nonblank(series: pd.Series) -> object:
     return values.iloc[0] if len(values) else None
 
 
+def join_text(series: pd.Series) -> object:
+    # 11-15: distinct non-blank permit texts at the address, in row order, joined with " | "
+    values = series.dropna().astype(str).str.strip()
+    values = list(dict.fromkeys(values[values.ne("")]))
+    return " | ".join(values) if values else None
+
+
 def collapse_to_properties(permits: pd.DataFrame) -> pd.DataFrame:
     # a property can carry several permits, so squash them down to one row per ATTOMID
     permits = permits.assign(attomid=clean_id(permits["ATTOMID"]))
@@ -435,6 +442,14 @@ def collapse_to_properties(permits: pd.DataFrame) -> pd.DataFrame:
     for column in ["COMPLETED", "YEAR_ISSUED"]:
         permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
     permits["STATUS"] = permits.get("STATUS", pd.Series("", index=permits.index)).fillna("").astype(str).str.strip()
+    # 10-16: kill year and last history status for removing dead permits
+    permits["YEAR_EXPIRED"] = pd.to_numeric(permits.get("YEAR_EXPIRED"), errors="coerce")
+    permits["STATUS_LAST"] = permits.get("STATUS_LAST", pd.Series("", index=permits.index)).fillna("").astype(str).str.strip()
+    for column in ["LIFT_NO_FLOOD", "ANCILLARY", "LIFT"]:  # 11-13: LIFT is the lift-rule flag of clean_permits.do
+        permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
+    # 10-19: ATTOM classifier flags
+    for column in ["N_CLASSIFIERS", "CL_HOME_ADDITION", "CL_REMODEL", "CL_FOUNDATIONS", "CL_DEMOLITION"]:
+        permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
     permits.loc[permits["PROJECT_VALUE"] <= 0, "PROJECT_VALUE"] = np.nan
     for column in ["LONGITUDE_PERMIT", "LATITUDE_PERMIT"]:
         permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
@@ -445,6 +460,47 @@ def collapse_to_properties(permits: pd.DataFrame) -> pd.DataFrame:
     permits.loc[~geo_ok, ["LONGITUDE_PERMIT", "LATITUDE_PERMIT"]] = np.nan
     permits.loc[~geo_ok, "CENSUSBLOCKGROUPFIPS_PERMIT"] = ""
 
+    yearbuilt = pd.to_numeric(permits.get("YEARBUILT"), errors="coerce")
+    permits["BUILT_AT_PERMIT"] = ((permits["elevation_year"] <= yearbuilt + 1)
+                                  & (yearbuilt > 1700)).astype(float)
+    permits.loc[permits["elevation_year"].isna() | yearbuilt.isna(), "BUILT_AT_PERMIT"] = np.nan
+
+    # 11-15: permit description and subtype text carried to the property, earliest event year first
+    for column in ["DESCRIPTION", "PERMIT_SUBTYPE"]:
+        permits[column] = permits.get(column, pd.Series(None, index=permits.index, dtype=object))
+    text = (permits.sort_values("elevation_year", kind="stable").groupby("attomid", as_index=False)
+            .agg(permit_description=("DESCRIPTION", join_text), permit_subtype=("PERMIT_SUBTYPE", join_text)))
+
+    linked = permits.groupby("attomid", as_index=False).agg(
+        permit_elevation_year=("elevation_year", "min"),
+        permit_n_properties=("PERMIT_ID", "nunique"),
+        permit_attom_match_tier=("attom_match_tier", "first"),
+        permit_retrofit=("RETROFIT", "max"),
+        permit_new_construction=("NEW_CONSTRUCTION", "max"),
+        permit_built_at_permit=("BUILT_AT_PERMIT", "max"),
+        permit_project_value=("PROJECT_VALUE", "max"),
+        permit_funding_type=("FUNDING_TYPE", "max"),
+        permit_completed=("COMPLETED", "max"),
+        permit_year_issued=("YEAR_ISSUED", "min"),
+        permit_status=("STATUS", first_nonblank),
+        permit_year_expired=("YEAR_EXPIRED", "min"),          
+        permit_status_last=("STATUS_LAST", first_nonblank),   
+        permit_lift_no_flood=("LIFT_NO_FLOOD", "max"),        
+        permit_ancillary=("ANCILLARY", "max"),                
+        permit_lift=("LIFT", "max"),  # 11-13: lift-rule flag
+        permit_n_classifiers=("N_CLASSIFIERS", "max"),        
+        permit_cl_home_addition=("CL_HOME_ADDITION", "max"),  
+        permit_cl_remodel=("CL_REMODEL", "max"),              
+        permit_cl_foundations=("CL_FOUNDATIONS", "max"),      
+        permit_cl_demolition=("CL_DEMOLITION", "max"),        
+        permit_blockgroup=("CENSUSBLOCKGROUPFIPS_PERMIT", first_nonblank),
+        permit_longitude=("LONGITUDE_PERMIT", "first"),
+        permit_latitude=("LATITUDE_PERMIT", "first"),
+    )
+    linked["permit_blockgroup"] = linked["permit_blockgroup"].fillna("").astype(str)
+    linked = linked.merge(text, on="attomid", how="left")  # 11-15: permit text
+    linked["permit_elevated"] = 1
+    return linked
 
 
 def backfill_geography(result: pd.DataFrame, nfhl: str | None, state: str) -> pd.DataFrame:

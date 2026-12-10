@@ -11,23 +11,25 @@ geocode_attom.py found for its address.
 1.spread the address-level block groups back out to properties, since many properties share an address. 
 2. Map that onto the raw ATTOM records and write the panel the rest of the pipeline reads.
 Properties the geocoder could not place are kept with a blank block group.
-
-Revised all paths to refer to the Dropbox data structure.
 """
 
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import duckdb
 import pandas as pd
 
+# 10-20: address preparation and the store live in prepare/ (flat folder on the cluster)
+sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "prepare"), str(Path(__file__).resolve().parent)]
+from geocode_addresses import load_store, prepare_addresses, store_path  # noqa: E402
+
 # pull the leading digits out of the raw ATTOM zip field, whatever type it arrived as
 ZIP_DIGITS = "regexp_extract(trim(cast(PROPERTYADDRESSZIP AS varchar)), '^(\\d+)', 1)"
 
-# turn those digits into a real 5-digit zip: blank out the junk values, trim zip+4
-# down to 5, and pad the New England zips whose leading zero got lost somewhere upstream (error caught by Claude)
+# turn those digits into a real 5-digit zip: blank out the junk values, trim zip+4 down to 5, and pad the New England zips whose leading zero got lost somewhere
 ZIP_CLEAN = f"""
     CASE WHEN {ZIP_DIGITS} IN ('', '0', '00000') THEN NULL
          WHEN length({ZIP_DIGITS}) >= 5 THEN substr({ZIP_DIGITS}, 1, 5)
@@ -63,13 +65,19 @@ def resolve_parquet(data: Path, state: str) -> Path:
     return data / "raw" / "attom" / f"attom_{state}.parquet"
 
 
-def fan_blockgroups(work: Path, out_base: Path) -> None:
-    # geocode_attom.py gave us block groups per unique address; the crosswalk says
+def fan_blockgroups(work: Path, out_base: Path, store: Path) -> None:
+    # the store holds block groups per unique address; the crosswalk says
     # which properties sit at which address, so join them to get block groups per property
     xwalk = pd.read_parquet(work / "attomid_xwalk.parquet")
-    link = pd.read_parquet(work / "blockgroups_by_address.parquet")
-    # 2010-geography block group from the geocoder's second pass; nfip_attom.py matches on either vintage
-    link = link.merge(pd.read_parquet(work / "blockgroups_by_address_2010.parquet"), on="addrid", how="left")
+    # 10-20: addresses.parquet -> store key -> store row (both vintages; nfip_attom.py matches on either)
+    addresses = pd.read_parquet(work / "addresses.parquet", columns=["addrid", "street", "city", "state"])
+    addresses["key"] = prepare_addresses(addresses["street"], addresses["city"], addresses["state"])["key"]
+    link = load_store(store)[["key", "match", "match_type", "blockgroup_census", "longitude_census",
+                              "latitude_census", "blockgroup_census_2010"]].rename(
+        columns={"blockgroup_census": "censusblockgroupfips", "longitude_census": "longitude",
+                 "latitude_census": "latitude", "blockgroup_census_2010": "censusblockgroupfips2010"})
+    link = addresses[["addrid", "key"]].merge(link, on="key", how="left").drop(columns=["key"])
+    print(f"{link['censusblockgroupfips'].notna().sum():,} of {len(link):,} addresses found in the store {store}")
 
     properties = xwalk.merge(link, on="addrid", how="left").drop(columns=["addrid"])
 
@@ -158,7 +166,7 @@ def main() -> None:
     # step one: block groups per property
     blockgroups_base = (Path(args.blockgroups_out) if args.blockgroups_out else
                         data / "build" / f"{tag}_attom_blockgroups")
-    fan_blockgroups(work, blockgroups_base)
+    fan_blockgroups(work, blockgroups_base, store_path(data, state))  
 
     # step two: the property x tax-year panel everything downstream reads
     output = Path(args.out) if args.out else data / "build" / f"{tag}_attom_geocoded.parquet"

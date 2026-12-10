@@ -42,6 +42,9 @@ def main():
     #classifiers: added as placeholder for now, but will use in future for better selection
     # classifier_src = data / "raw" / "attom_permits" / "attom_permit_classifiers_*.parquet"
     # have_classifiers = any((data / "raw" / "attom_permits").glob("attom_permit_classifiers_*.parquet"))
+    # 10-19: the three Dewey classifier batches (38 labels) joined on BUILDINGPERMITID; columns empty without the files
+    classifier_src = data / "raw" / "attom_permits" / "attom_permit_classifiers_*.parquet"
+    have_classifiers = any((data / "raw" / "attom_permits").glob("attom_permit_classifiers_*.parquet"))
     out_dir = data / "clean" / "permits_raw"
     out_dir.mkdir(parents=True, exist_ok=True)  
     inlist = ", ".join(f"'{s}'" for s in states)
@@ -133,6 +136,46 @@ def main():
             FROM permits WHERE false;
         """)
 
+    # 10-19: ATTOM work classifiers, one row per candidate permit (labels joined with "; " plus 0/1 flags)
+    CL_FLAGS = {
+        "CL_RESIDENTIAL": "('RESIDENTIAL')",
+        "CL_COMMERCIAL": "('COMMERCIAL', 'COMMERCIAL RENOVATION')",
+        "CL_MOBILE_HOME": "('MOBILE HOMES')",
+        "CL_NEW_CONSTRUCTION": "('NEW CONSTRUCTION', 'NEW CONSTRUCTION (BETA)')",
+        "CL_HOME_ADDITION": "('HOME ADDITION')",
+        "CL_FOUNDATIONS": "('FOUNDATIONS')",
+        "CL_DEMOLITION": "('DEMOLITION')",
+        "CL_REMODEL": "('BATHROOM REMODEL', 'KITCHEN REMODEL', 'MULTI-ROOM REMODEL')",
+    }
+    cl_cols = ["CLASSIFIERS", "N_CLASSIFIERS"] + list(CL_FLAGS)
+    if have_classifiers:
+        flag_sql = ",\n".join(f"max(CASE WHEN CLASSIFIER IN {labels} THEN 1 ELSE 0 END) AS {col}" for col, labels in CL_FLAGS.items())
+        con.execute(f"""
+            CREATE TABLE classifier_summary AS
+            SELECT cast(BUILDINGPERMITID AS varchar) AS PERMIT_ID,
+                   string_agg(DISTINCT CLASSIFIER, '; ' ORDER BY CLASSIFIER) AS CLASSIFIERS,
+                   count(DISTINCT CLASSIFIER) AS N_CLASSIFIERS,
+                   {flag_sql}
+            FROM read_parquet('{classifier_src}', union_by_name = true)
+            WHERE cast(BUILDINGPERMITID AS varchar) IN (SELECT PERMIT_ID FROM permits)
+            GROUP BY 1;
+        """)
+        print(con.execute("""
+            SELECT p.STATE AS state, count(*) AS candidates, count(c.PERMIT_ID) AS with_classifier,
+                   sum(c.CL_RESIDENTIAL) AS residential, sum(c.CL_NEW_CONSTRUCTION) AS new_construction,
+                   sum(c.CL_COMMERCIAL) AS commercial, sum(c.CL_MOBILE_HOME) AS mobile_home
+            FROM permits p LEFT JOIN classifier_summary c USING (PERMIT_ID) GROUP BY 1 ORDER BY 2 DESC
+        """).df().to_string(index=False), flush=True)
+    else:
+        print("no raw/attom_permits/attom_permit_classifiers_*.parquet: classifier columns written empty", flush=True)
+        con.execute(f"""
+            CREATE TABLE classifier_summary AS
+            SELECT PERMIT_ID, NULL::varchar AS CLASSIFIERS, NULL::bigint AS N_CLASSIFIERS,
+                   {", ".join(f"NULL::bigint AS {c}" for c in CL_FLAGS)}
+            FROM permits WHERE false;
+        """)
+    cl_select = ", ".join(f"c.{c}" for c in cl_cols)
+
     print(con.execute(f"""
         SELECT PROPERTYADDRESSSTATE AS state, count(*) AS permits, count(ATTOMID) AS with_attomid,
                count(*) FILTER (WHERE DESCRIPTION <> '') AS with_description,
@@ -143,10 +186,12 @@ def main():
         out = out_dir / f"{st.lower()}.csv"
         con.execute(f"""COPY (SELECT p.*, s.DATE_FILED, s.DATE_APPROVED, s.DATE_ISSUED_STATUS, s.DATE_FINALED,
                                s.DATE_EXPIRED, s.STATUS_LAST, s.STATUS_LAST_DATE, s.N_STATUS,
-                               s.N_FINAL_ROWS, s.N_KILL_ROWS, s.N_REINSTATED_ROWS
+                               s.N_FINAL_ROWS, s.N_KILL_ROWS, s.N_REINSTATED_ROWS,
+                               {cl_select}
                         FROM permits p LEFT JOIN status_summary s USING (PERMIT_ID)
+                             LEFT JOIN classifier_summary c USING (PERMIT_ID)
                         WHERE p.STATE = '{st}' ORDER BY p.PERMIT_ID)
-                        TO '{out}' (FORMAT CSV, HEADER);""")
+                        TO '{out}' (FORMAT CSV, HEADER);""")  
         n, n_id = con.execute(f"""SELECT count(*), count(ATTOMID) FROM permits WHERE STATE = '{st}'""").fetchone()
         print(f"  {st}: {n:,} candidate permits, {n_id:,} with an ATTOMID", flush=True)
 

@@ -72,6 +72,12 @@ ASSIGNMENT_COLUMNS = {
     "permit_geo_backfilled": "integer",
     "permit_built_at_permit": "integer",   # 09-07: permit year within a year of ATTOM year built
     "permit_completed": "integer", "permit_year_issued": "integer", "permit_status": "varchar",
+    "permit_year_expired": "integer", "permit_status_last": "varchar",   # 10-16: dead-permit rule inputs
+    "permit_lift_no_flood": "integer", "permit_ancillary": "integer",   
+    "permit_lift": "integer",   # 11-13: lift-rule flag
+    "permit_description": "varchar", "permit_subtype": "varchar",   # 11-15: permit text
+    "permit_n_classifiers": "integer", "permit_cl_home_addition": "integer", "permit_cl_remodel": "integer",   # 10-19: ATTOM classifier flags
+    "permit_cl_foundations": "integer", "permit_cl_demolition": "integer",   
     # 09-12: builty cost and funding source
     "permit_project_value": "double", "permit_funding_type": "integer",
     "blockgroup_vintage_used": "varchar",   # 09-21: which ATTOM block-group vintage the cell used
@@ -251,6 +257,18 @@ def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str,
           cast(e.permit_completed AS integer) permit_completed,        
           cast(e.permit_year_issued AS integer) permit_year_issued,    
           cast(e.permit_status AS varchar) permit_status,              
+          cast(e.permit_year_expired AS integer) permit_year_expired, 
+          cast(e.permit_status_last AS varchar) permit_status_last,   
+          cast(e.permit_lift_no_flood AS integer) permit_lift_no_flood, 
+          cast(e.permit_ancillary AS integer) permit_ancillary,         
+          cast(e.permit_lift AS integer) permit_lift,  -- 11-13
+          cast(e.permit_description AS varchar) permit_description,  -- 11-15
+          cast(e.permit_subtype AS varchar) permit_subtype,          -- 11-15
+          cast(e.permit_n_classifiers AS integer) permit_n_classifiers,        
+          cast(e.permit_cl_home_addition AS integer) permit_cl_home_addition,  
+          cast(e.permit_cl_remodel AS integer) permit_cl_remodel,             
+          cast(e.permit_cl_foundations AS integer) permit_cl_foundations,      
+          cast(e.permit_cl_demolition AS integer) permit_cl_demolition,       
           coalesce(cast(e.coords_backfilled_permit AS integer),0) permit_geo_backfilled,
           -- pad community number to 6 digits to match NFIP
           CASE WHEN regexp_matches(trim(cast(e.nfip_community_id AS varchar)), '^[0-9]+(\\.0)?$')
@@ -374,6 +392,13 @@ def apply_tier(con: duckdb.DuckDBPyConnection, keys: list[str], label: str, tier
         "permit_built_at_permit=h.permit_built_at_permit",
         "permit_completed=h.permit_completed", "permit_year_issued=h.permit_year_issued",
         "permit_status=h.permit_status",
+        "permit_year_expired=h.permit_year_expired", "permit_status_last=h.permit_status_last",  # 10-16
+        "permit_lift_no_flood=h.permit_lift_no_flood", "permit_ancillary=h.permit_ancillary",  # 10-18
+        "permit_lift=h.permit_lift",  # 11-13
+        "permit_description=h.permit_description", "permit_subtype=h.permit_subtype",  # 11-15
+        "permit_n_classifiers=h.permit_n_classifiers", "permit_cl_home_addition=h.permit_cl_home_addition", 
+        "permit_cl_remodel=h.permit_cl_remodel", "permit_cl_foundations=h.permit_cl_foundations",  
+        "permit_cl_demolition=h.permit_cl_demolition",  
         "permit_project_value=h.permit_project_value", "permit_funding_type=h.permit_funding_type",
         f"blockgroup_vintage_used={q(bg_vintage) if bg_vintage else 'NULL'}",
         "nfip_alive_at_permit=h.alive_at_permit",

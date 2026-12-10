@@ -58,6 +58,7 @@ local crosswalks                        = 0 // create geographic crosswalks
 local clean_cpi                         = 0 // clean CPI deflator data
 local clean_hma                         = 0 // clean FEMA HMA elevation grants (all programs)
 local clean_permits                     = 0 // screen ATTOM permits to home elevations, one row per address
+local keep_gained                       = 0 // 12-09: of the permit addresses the recover switch adds, keeps the 241 read by hand as lifts
 local geocode_permits                   = 0 // fill missing permit ZIP codes and block groups from the geocode cache ( 10-20: no Census call)
 local clean_permit_coverage             = 0 // ATTOM permit counts by county/ZIP/city x year; coverage flags (needs geocoded ATTOM)
 local clean_nfip_policies               = 0 // clean NFIP policies data
@@ -67,6 +68,7 @@ local clean_nfip_multiple_loss          = 0 // clean NFIP multiple-loss data
 // iii) Build 
 local prep_hma                          = 0 // collapse HMA grants across years to ZIP and county
 local prep_nfip_policies                = 0 // append NFIP policy data across states; collapse to property level for the ATTOM match
+local nfip_policy_years                 = 0 // 12-09: first and last policy year of each NFIP property, read by the ATTOM match
 local merge_nfip_hma                    = 0 // merge NFIP policies, claims, multiple-loss data & HMA data
 local merge_datasets                    = 0 // runs all of the torch scripts except geocode_addresses.
     // local attom_geocode                  = 0 // merge geocoded Census block group to full ATTOM property records
@@ -127,6 +129,9 @@ if `clean_hma' == 1 {
 if `clean_permits' == 1 {
     do "`code'/clean/clean_permits.do" "`data'" "`states'"
 }
+if `keep_gained' == 1 { // 12-09: runs after clean_permits and before geocode_permits
+    do "`code'/clean/keep_gained.do" "`data'"
+}
 if `geocode_permits' == 1 {
     shell `python' "`code'/clean/geocode_permits.py" --data "`data'"
 }
@@ -149,6 +154,9 @@ if `prep_hma' == 1 {
 }
 if `prep_nfip_policies' == 1 {
     do "`code'/build/prep_nfip_policies.do" "`data'" "`states'"
+}
+if `nfip_policy_years' == 1 { // 12-09: runs after prep_nfip_policies and before the match
+    shell `python' "`code'/build/build_nfip_policy_years.py" --data "`data'"
 }
 if `merge_nfip_hma' == 1 {
     do "`code'/build/merge_nfip_hma.do" "`data'"
