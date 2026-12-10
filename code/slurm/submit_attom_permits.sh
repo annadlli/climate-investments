@@ -6,12 +6,7 @@
 # Cluster wrapper for the ATTOM building-permit stage, every state: download from Dewey
 # and combine, extract the elevation candidates, count permits for coverage, screen to
 # home elevations, geocode the screened addresses, and print the counts by state.
-# Claude change 10-04: new file.
-# Claude change 10-12: the manifest now carries the four permit status-history endpoints
-# (table = status). FROM_STEP=1 reruns the whole chain: step 1 skips the two permit tables
-# already combined and downloads only the status tables; steps 2-5 rebuild with the new
-# status columns (date_filed, date_finaled, ... on permits_raw/, year_* and completed on
-# permit_elevations.dta).
+# 10-12: the manifest carries the four permit status-history endpoints (table = status); FROM_STEP=1 reruns the whole chain.
 #
 # Copy these into ${PROJECT_ROOT} (flat, next to this script), then: sbatch submit_attom_permits.sh
 #   submit_attom_permits.sh        code/slurm/
@@ -23,6 +18,9 @@
 #   attom_permits_endpoints.csv    anna_private/   (licensed Dewey URLs, not in git)
 #   api_keys.env                   already on the cluster; must define DEWEY_API_KEY
 #   data/clean/cpi.dta             from Dropbox clean/ (clean_permits.do deflates job values)
+#   data/raw/attom_permits/attom_permit_classifiers_*.parquet   the three Dewey classifier batches from
+#                                  Dropbox raw/attom_permits/ (10-19: step 1 does not download
+#                                  them; step 2 joins them and step 4 applies the classifier exclusion)
 #
 # Each step is skipped when its output exists, so a failed job resumes where it stopped.
 # FROM_STEP=N sbatch submit_attom_permits.sh reruns steps N.. (1 import, 2 extract,

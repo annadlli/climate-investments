@@ -5,8 +5,7 @@
 #
 # Runs the four matching steps that link ATTOM elevation permits and ATTOM
 # property records onto the NFIP property universe, for one state.
-# Claude change 10-02: step 3 reads the ATTOM permit file (clean_permits.do) through
-# build/attom_permits.py; the Builty inputs and the attom_builty/ outputs are gone.
+# 10-02: step 3 reads the ATTOM permit file (clean_permits.do) through build/attom_permits.py
 
 set -euo pipefail
 export PYTHONUNBUFFERED=1
@@ -21,8 +20,7 @@ TMP=""
 NFHL_ROOT=""
 FORCE=0
 FROM=""   # empty = never force; --from N reruns steps N.. even where outputs exist
-# Claude change 09-15: the loose address rungs are the standard step-3 ladder now; the 09-14
-# --loose option and its _loose file suffix are gone
+# 09-15: the loose address rungs are the standard step-3 ladder
 
 usage() {
     cat >&2 <<'USAGE'
@@ -148,7 +146,8 @@ echo "    nfhl     ${NFHL_ROOT}"
 if step_needed "1/4" "${GEOCODED}"; then
     require "${RAW_ATTOM}" \
             "${GEOCODE_WORK}/attomid_xwalk.parquet" \
-            "${GEOCODE_WORK}/blockgroups_by_address.parquet"
+            "${GEOCODE_WORK}/addresses.parquet" \
+            "${DATA}/build/census_geocode/${ST}_addresses.parquet"   # 10-20: the address store replaces blockgroups_by_address.parquet
     echo "[1/4] ATTOM geocoded panel"
     "${PYTHON}" "${CODE}/attom_geocode.py" \
         --state "${STU}" --data "${DATA}" --sample 0 \
@@ -178,7 +177,7 @@ fi
 # property that has an assessment year (geocoded or not: the block-group join is
 # a LEFT JOIN), and a permit can only match a record with an assessment year
 # anyway, so nothing is lost against the raw file and the 40 GB raw scan is gone
-# (Claude change 09-15; the raw file was the input until then). The matched
+# (09-15; the raw file was the input until then). The matched
 # permits are then collapsed to property level and left-joined onto the
 # ATTOM--NFHL master, so every property survives.
 # -----------------------------------------------------------------------------
@@ -202,7 +201,8 @@ fi
 # tier requires and would otherwise drop.
 # -----------------------------------------------------------------------------
 if step_needed "4/4" "${FINAL}"; then
-    require "${PROPERTIES}" "${GEOCODED}" "${LINKED}"
+    # 11-09: the matcher reads nfip_policy_years.parquet beside the properties file (build_nfip_policy_years.py)
+    require "${PROPERTIES}" "$(dirname "${PROPERTIES}")/nfip_policy_years.parquet" "${GEOCODED}" "${LINKED}"
     echo "[4/4] Assign SFR ATTOM candidates to NFIP properties"
     "${PYTHON}" "${CODE}/nfip_attom.py" \
         --state "${STU}" --properties "${PROPERTIES}" --attom "${GEOCODED}" \
