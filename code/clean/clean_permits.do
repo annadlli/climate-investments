@@ -407,6 +407,7 @@ if `screen' == 1 {
         di "`st': screened permits the lift rule rejects: " r(N)
         quietly count if lift_recover == 1
         di "`st': lifts outside the screen (kept only if recover = 1): " r(N)
+        gen byte recovered = `recover' == 1 & lift_recover == 1 & elevation != 1 // 12-09: permits kept only by the recover switch
         replace elevation = 1 if `recover' == 1 & lift_recover == 1
         drop lp_* ln_* lift_recover
 
@@ -546,6 +547,7 @@ collapse (firstnm) fips_state fips_county zipcode locality attomid ///
     (max) retrofit new_construction ///
     (max) lift_no_flood ancillary ///
     (max) lift /// 11-13 revision
+    (min) recovered /// 12-09 revision
     (max) n_classifiers cl_residential cl_commercial cl_mobile_home cl_new_construction cl_home_addition cl_foundations cl_demolition cl_remodel cl_exclude /// 
     (sum) n_permits = one, by(state county street_address)
 
@@ -629,6 +631,7 @@ label var new_construction "Elevated new construction (any permit)"
 label var lift_no_flood    "Lift-the-house phrase, no flood / FEMA / grant wording (any permit)"
 label var ancillary        "Trade or reconnect permit tied to a raise (any permit)"
 label var lift             "Text states a lift of the existing house (11-13 lift rule, any permit)" // 11-13 revision
+label var recovered        "Address kept only by the recover switch (every permit recovered)" // 12-09 revision
 label var n_classifiers       "Distinct ATTOM classifiers (max over the address's permits)"
 label var cl_residential      "ATTOM classifier RESIDENTIAL on some permit"
 label var cl_commercial       "ATTOM classifier COMMERCIAL or COMMERCIAL RENOVATION on some permit"
