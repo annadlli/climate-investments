@@ -389,6 +389,11 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
 - [x] Vendela's uncommitted work was committed on 12-10 (checkpoint `4087ac5`), Anna's 12-09
       build chain merged (`13569fe`), and the chaining session committed and pushed on 12-14.
       `permit_homes.py`, `impute_elev_cost.do` and `analysis/elevation.do` are in the repo.
+- [x] `data_revision_guide.md` and `pipeline_file_manifest_2026-10-15.xlsx` (repo root, written
+      10-15 on Anna's machine) moved to the root `archive/` on 12-14: both describe the 10-15
+      build (7,110,507 structures, no chaining). They are in git history
+      (`git show 2100ffb:data_revision_guide.md`); the archive folder is not tracked, so on
+      Anna's machine the pull deletes them.
 - [ ] `../README.md` is out of date (still `clean_fma`, `prep_fma`, `merge_nfip_fma`; no
       chaining, `keep_gained` or `nfip_policy_years`). Rewrite it from `CLAUDE.md`.
 - [ ] Both of us: send LaTeX Workshop build files to a folder outside Dropbox, to stop the
