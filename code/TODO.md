@@ -1,6 +1,6 @@
 # TODO — climate-investments
 
-_Rewritten 2026-09-02, updated 2026-09-03, 2026-09-07, 2026-09-10 (Anna), 2026-09-15 (Vendela), 2026-12-09 (Vendela, current to-dos section only) and 2026-12-14 (Vendela, build status and chaining) against the live `master.do`. Pre-September history (torch_work cleanup,
+_Rewritten 2026-09-02, updated 2026-09-03, 2026-09-07, 2026-09-10 (Anna), 2026-09-15 (Vendela), 2026-12-09 (Vendela, current to-dos section only) and 2026-12-14 (Vendela, build status, chaining and the version 3 NFIP files) against the live `master.do`. Pre-September history (torch_work cleanup,
 build/ consolidation, NFIP/FMA/CPI build notes) is in git: `git show 10dffe3:code/TODO.md`.
 Follow `CONVENTIONS.md` as you work._
 
@@ -24,6 +24,20 @@ checks on 12-08 and 12-09 against the Dec 4 `analysis.dta` and the link files in
 The NFIP side was rebuilt on 12-10 with records chained into homes; everything from the match on
 is still on the old ids. Do not run `complete` until the steps below are done in order.
 
+- [ ] Next session starts here (12-14): switch to FEMA's version 3 files before going on with
+      the rerun. FEMA has replaced the NFIP policies and claims files we use (entry "NFIP
+      policies: FEMA has replaced the file we use" below), and Vendela plans to archive the
+      version 2 files and rerun on the new ones. Version 3 changes every `property_id`, so
+      matching on Torch first and switching afterwards would mean matching twice. Order:
+      1. Download `NfipPoliciesV3`, `NfipClaimsV3` and the refreshed multiple-loss file into
+         `raw/`; move the version 2 files to `raw/archive/` (FEMA has removed them, so they
+         cannot be downloaded again).
+      2. Compare version 3 with version 2 on the shared fields, including how often
+         `censusGeoid` is filled in the 2005 claims.
+      3. Make the five script changes listed in that entry.
+      4. Rerun from `extract_nfip_policies`, one step at a time, then the steps below.
+      Nothing is downloaded, moved or changed yet. The four files rebuilt on 12-10 get rebuilt
+      again.
 - [ ] Finish the rerun. Done on 12-10, in Dropbox: `clean/nfip_policies_state/{fl,la,tx}.dta`,
       `clean/nfip_policies_panel.dta` (34,583,864 home-years), `clean/nfip_policies_property.dta`
       (6,331,289 homes; was 7,110,507 ids) and `build/nfip_hma_panel.dta`. Still to do:
@@ -341,6 +355,27 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
       assigned value says nothing about the home (elasticity of the home's building coverage to
       it 0.01). Living area is 44% between cells in the Texas test cells. Home-level and safe:
       premium, coverage, claims, floor height, flood zone, construction date, repetitive loss.
+- [ ] Scope: stay with elevations; the permits do not support adding other flood mitigation
+      (checked 12-12 on all 110 million ATTOM permits in FL, LA and TX, keyword scan plus read
+      samples; scratch, not in the repo). Flood vents: 18,337 permits, almost all a condition
+      on a shed permit (under 900 retrofits). Raising equipment with flood wording: 370. Flood
+      barriers: 1,751. Floodproofing: 891. Flood or FEMA demolitions: 12,632 (about 880
+      buyouts, 850 in Texas). The one candidate is seawalls, bulkheads and riprap: 155,291
+      permits on about 93,000 properties, 98% in Florida (median job value about $15,000, 45%
+      mention a dock; Lee, Broward, Palm Beach, Pinellas, Collier), which is waterfront
+      erosion more than flooding. Wind protection is large but another hazard: 1.63 million
+      Florida permits on 857,440 properties, mostly shutters and impact windows. FEMA grants
+      for comparison (single-family, three states): wind retrofit 16,423, acquisition 10,310,
+      elevation 9,975, floodproofing 88.
+      NFIP side: Risk Rating 2.0 discounts flood openings and machinery above the first floor
+      (Maurstad declaration, Louisiana v. DHS, June 2023: flood openings 30,061 policies in
+      FL, 7,843 in LA, 8,407 in TX; machinery 218,559, 46,676 and 57,142), but the discount
+      credits a feature the home already has, and no public field records either one, in
+      version 3 as well. `obstructionType` is no substitute: it is filled only for elevated
+      homes, changes in 0.13% of consecutive home-years (3,775 of 2.9 million) and as often
+      in one direction as the other. Actual investments would take FEMA's rating variables
+      (not public; a data agreement or FOIA; from 2021 only) or elevation certificates
+      (Florida's certificate database, in the link section).
 - [ ] ICC homes: `claim` already excludes the ICC payment (it is `claim_icc`), so nothing needs
       subtracting. Keep the 44 ICC homes that also have a lift permit; drop the other ICC homes
       from the controls. The scripts now drop all 1,759.
@@ -353,6 +388,7 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
 
 - [x] Vendela's uncommitted work was committed on 12-10 (checkpoint `4087ac5`), Anna's 12-09
       build chain merged (`13569fe`), and the chaining session committed and pushed on 12-14.
+      `permit_homes.py`, `impute_elev_cost.do` and `analysis/elevation.do` are in the repo.
 - [ ] `../README.md` is out of date (still `clean_fma`, `prep_fma`, `merge_nfip_fma`; no
       chaining, `keep_gained` or `nfip_policy_years`). Rewrite it from `CLAUDE.md`.
 - [ ] Both of us: send LaTeX Workshop build files to a folder outside Dropbox, to stop the

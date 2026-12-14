@@ -61,6 +61,8 @@ build/merge_nfip_hma.do           -> build/nfip_hma_panel.dta             (NFIP 
 slurm/run_property_matching.sh    -> build/nfip_attom_pipeline_v2/...     (ATTOM geocode / NFHL / permit link (attom_permits.py) / NFIP assignment (nfip_attom.py))
 build/parquet_dta.py              -> build/nfip_attom_property/{st}_nfip_attom_property.dta
 build/attom_value.py              -> build/attom_value/{st}_attom_value.parquet  (property x tax year market value, 2023 $; parquet_dta -> .dta for matched properties)
+build/permit_homes.py             -> build/permit_homes.dta               (one row per elevation-permit address with its matched ATTOM property and house characteristics; switch off)
+build/impute_elev_cost.do         -> build/elev_cost.dta                  (permit job values cleaned, missing elevation costs imputed from year, location and living area; switch off, not yet read by complete.do)
 build/complete.do                 -> analysis/analysis.dta                 (property-year analysis set: panel + ATTOM property / permit links + ATTOM value + permit-based elevation (elev_attom, elev_attom_ever, elev_year, elev_cost) + NFIP flag elev_nfip and certificate fields bfe, elev_difference, lowest_floor_elev)
 build/complete_anna.do            -> not run by master.do               (Anna's version of complete.do: lift-rule and permit-coverage drops, permit_dead, classifier flags; to be reconciled, see TODO.md)
 descriptives/summary_table.do     -> ../output/tables/summary_table.xlsx     (summary_table switch)
@@ -119,7 +121,9 @@ Data (Dropbox `Flooding/Empirical/Data/`): `raw → clean → build → analysis
 ## Active data sources
 
 ATTOM building permits (FL LA TX; Builty permits until 2026-10-02), ATTOM property values, FEMA **HMA (home-elevation grants, all programs)**, FEMA NFIP **claims** and
-**policies**. **Dropped 2026-05-29:** NRI, NPR buyouts, ClimateRisk (old code in `clean/archive/`
+**policies**. The NFIP policies and claims files in `raw/` are OpenFEMA version 2; FEMA replaced
+both with version 3 in July 2026 (renamed block-group field, new `foundationType` and
+`fullRiskPremium`) and the switch is pending, see TODO.md. **Dropped 2026-05-29:** NRI, NPR buyouts, ClimateRisk (old code in `clean/archive/`
 and `build/archive/`).
 
 ## Merge logic & eligible universe
