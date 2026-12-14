@@ -120,10 +120,10 @@ format property_value elev_cost premium policy_cost coverage_building ///
 claim cumulative_claims claim_icc hma_spend %12.0f
 
 * Save analysis dataset
-order state property_id policy_year construction_year property_value post_firm ///      // coverage_max 
+order state property_id policy_year construction_year property_value post_firm ///     
     primary_residence elev_attom elev_attom_ever elev_year elev_cost elev_nfip ///
     claim claim_icc icc cumulative_claims rl srl risk_rating_2 premium policy_cost ///
-    coverage_building elev_difference lowest_floor_elev
+    coverage_building coverage_max bfe elev_difference lowest_floor_elev
 sort state property_id policy_year
 compress
 sa "`data'/analysis/analysis.dta", replace

@@ -42,24 +42,27 @@ prepare/extract_nfip_policies.py  -> clean/nfip_policies_raw/{st}.csv    (split 
 prepare/import_attom_permits.py   -> raw/attom_permits/attom_permits_{name}.parquet + attom_permit_status_{name}.parquet  (Dewey download + combine, Torch; manifest in anna_private/)
 prepare/extract_attom_permits.py  -> clean/permits_raw/{st}.csv          (per-state elevation candidates from raw/attom_permits/attom_permits_*.parquet, status-history dates joined on BUILDINGPERMITID)
 prepare/extract_attom.py          -> {st}/attom_{st}.parquet             (split Dewey ATTOM batches per state)
-prepare/geocode_attom.py          -> build/attom_geocode/{st}_addr/...   (Census geocode of ATTOM addresses, Torch)
+prepare/geocode_addresses.py      -> build/census_geocode/{st}_addresses.parquet  (address store: Census geocode of every ATTOM and candidate-permit address; sends only new addresses; replaced geocode_attom.py)
 clean/crosswalks.do               -> clean/crosswalks/county_xwalk.dta   (state·county -> FIPS)
 clean/clean_cpi.do                -> clean/cpi.dta                       (annual, base 2023)
 clean/clean_hma.do                -> clean/hma_elevation.dta             (HMA single-family elevation grants, all programs)
 clean/clean_permits.do            -> clean/permit_states/permit_elevations_{st}.dta  (per-state, screened to true elevations)
                                      + clean/permit_elevations.dta        (appended, collapsed to one row per address, ATTOMID carried)
+clean/keep_gained.do              -> clean/permit_elevations.dta        (of the addresses the recover switch adds, keeps those read by hand as lifts)
 clean/geocode_permits.py          -> clean/permit_elevations_zipfilled.dta  (Census geocoder fills missing ZIPs, adds block group + coordinates; permits input to matching)
 clean/clean_permit_coverage.py    -> clean/permit_coverage_{county,zip,locality}.dta  (all-permit counts x year; permit_covered + permit_covered_strict flags)
-clean/clean_nfip_policies.do      -> clean/nfip_policies_state/{st}.dta  (policy-year level, per state)
+clean/clean_nfip_policies.do      -> clean/nfip_policies_state/{st}.dta  (home-year level, per state; restarted policies chained into one home; elevation-certificate fields cleaned)
 clean/clean_nfip_claims.do        -> clean/nfip_claims_panel.dta + clean/nfip_claims_property.dta  (property-year, property)
 clean/clean_nfip_multiple_loss.do -> clean/nfip_multiple_loss.dta
 build/prep_hma.do                 -> clean/hma_zip.dta + clean/hma_county.dta
-build/prep_nfip_policies.do       -> clean/nfip_policies_panel.dta + clean/nfip_policies_property.dta  (panel; first-policy-year snapshot = only NFIP input to the matcher)
+build/prep_nfip_policies.do       -> clean/nfip_policies_panel.dta + clean/nfip_policies_property.dta  (panel; first-policy-year snapshot for the matcher)
+build/build_nfip_policy_years.py  -> clean/nfip_policy_years.parquet    (the years each home is insured, from the panel; read by the matcher)
 build/merge_nfip_hma.do           -> build/nfip_hma_panel.dta             (NFIP property-year panel + claims, multiple-loss, HMA)
 slurm/run_property_matching.sh    -> build/nfip_attom_pipeline_v2/...     (ATTOM geocode / NFHL / permit link (attom_permits.py) / NFIP assignment (nfip_attom.py))
 build/parquet_dta.py              -> build/nfip_attom_property/{st}_nfip_attom_property.dta
 build/attom_value.py              -> build/attom_value/{st}_attom_value.parquet  (property x tax year market value, 2023 $; parquet_dta -> .dta for matched properties)
-build/complete.do                 -> analysis/analysis.dta                 (property-year analysis set: panel + ATTOM property / permit links + ATTOM value + permit-based elevation (elevated_attom, elevation_retrofit, elevation_year, cost, funding); nfip_flip / nfip_icc kept, unused)
+build/complete.do                 -> analysis/analysis.dta                 (property-year analysis set: panel + ATTOM property / permit links + ATTOM value + permit-based elevation (elev_attom, elev_attom_ever, elev_year, elev_cost) + NFIP flag elev_nfip and certificate fields bfe, elev_difference, lowest_floor_elev)
+build/complete_anna.do            -> not run by master.do               (Anna's version of complete.do: lift-rule and permit-coverage drops, permit_dead, classifier flags; to be reconciled, see TODO.md)
 descriptives/summary_table.do     -> ../output/tables/summary_table.xlsx     (summary_table switch)
 descriptives/histograms.do        -> ../output/figures/{claims,elevation_cost}_histogram.png + claims_vs_elevation_cost.png
 build/alternates/attom_value_cells.py -> build/{state}_attom_value_{zip,county}_{year,decade}.dta
@@ -95,7 +98,7 @@ is **superseded and archived in `build/archive/`** — not the current path.
 ```
 code/
 ├── master.do                 local code/data roots, args-pass + 0/1 switches; prepare + clean + build + descriptives
-├── prepare/                  run-once Python: import_dewey (acquisition), extract_* (national -> per-state), geocode_attom
+├── prepare/                  run-once Python: import_dewey (acquisition), extract_* (national -> per-state), geocode_addresses
 ├── clean/                    clean_* (raw -> clean)
 │   └── archive/              dropped sources (clean_nri/npr, nri_prep, clean_fma_projects) + torch_work/ (NYU cluster acquisition)
 ├── build/                    active construction scripts called by master.do or the SLURM driver
@@ -131,7 +134,12 @@ by **fuzzy Wagner cells, not 1:1**. The relevant match is Wagner's **property ma
 (`4_merge_all_houses.do`): cell = `{zip OR community} × construction-year × flood-zone × policy-year`
 (zip primary, community fallback) — this is how NFIP links to ATTOM/permits (and `build_nfip_hma_panels.do`
 mirrors it). The redacted policy file is **transaction-level** (~5–6 policy-years per structure);
-dropping the policy-year from that cell deduped to *approximate structures*. (Wagner's separate
+dropping the policy-year from that cell deduped to *approximate structures*. **The home id**
+(`property_id`, `clean_nfip_policies.do`) is block group × construction date × new-business date, with
+one repair: a record that starts on the exact day another record in its block group × construction
+date ends is the same home on a restarted policy and takes the first record's id (about one record in
+ten). Claims and multiple-loss status still merge on the record's own three keys, so the panel keeps
+`originalnbdate` and `originalconstructiondate` on every row. (Wagner's separate
 policy↔claims match adds `org_nb_dt`/`srl_ind`/`count_buy` — not used here.) Eligible universe =
 **NFIP-insured single-family structures**; NFIP's own elevation flag + rated flood zone mean
 **neither the permits nor NFHL are needed** for the structure-level universe — ATTOM is pulled in (fuzzily

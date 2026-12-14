@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman
-Date: 2026-09-15
+Date: 2026-12-10
 
 Description: Merges NFIP claims, multiple-loss status and FMA grants onto the
     NFIP policies panel.
@@ -44,6 +44,13 @@ merge m:1 countycode using "`data'/clean/hma_county.dta", keep(1 3) ///
 * Set missings to 0   
 foreach var in claim_cb claim_icc icc claim_over_coverage nfip_rl nfip_srl hma_n_properties hma_spend { 
     replace `var' = 0 if mi(`var')
+}
+
+* Repetitive-loss status belongs to the home: a chained home takes the flag of any of its records
+foreach var in nfip_rl nfip_srl {
+    bysort property_id: egen _any = max(`var')
+    replace `var' = _any
+    drop _any
 }
 
 * Rename

@@ -1,6 +1,6 @@
 # TODO — climate-investments
 
-_Rewritten 2026-09-02, updated 2026-09-03, 2026-09-07, 2026-09-10 (Anna), 2026-09-15 (Vendela) and 2026-12-09 (Vendela, current to-dos section only) against the live `master.do`. Pre-September history (torch_work cleanup,
+_Rewritten 2026-09-02, updated 2026-09-03, 2026-09-07, 2026-09-10 (Anna), 2026-09-15 (Vendela), 2026-12-09 (Vendela, current to-dos section only) and 2026-12-14 (Vendela, build status and chaining) against the live `master.do`. Pre-September history (torch_work cleanup,
 build/ consolidation, NFIP/FMA/CPI build notes) is in git: `git show 10dffe3:code/TODO.md`.
 Follow `CONVENTIONS.md` as you work._
 
@@ -9,7 +9,7 @@ Follow `CONVENTIONS.md` as you work._
 Any acquisition or construction step must run from `master.do` behind a `0/1` switch. Cluster
 execution is a thin wrapper in `slurm/` around the same script, never separate logic.
 
-## Current to-dos — 2026-12-09 (Vendela)
+## Current to-dos — 2026-12-14 (Vendela)
 
 This is the live list. Section 0 below is the change log through 10-16; its open boxes are log
 entries, not tasks. On 12-09 the entries about things that no longer exist were deleted: the Builty
@@ -18,6 +18,43 @@ event study (removed 10-02), scripts since archived, changes that were reverted,
 deck draft. They are in git: `git show 3a7fdb1:code/TODO.md`. The numbers here come from scratch
 checks on 12-08 and 12-09 against the Dec 4 `analysis.dta` and the link files in
 `build/nfip_attom_property/`. The scratch scripts are not in the repo.
+
+### Where the build stands (12-14) — read this first
+
+The NFIP side was rebuilt on 12-10 with records chained into homes; everything from the match on
+is still on the old ids. Do not run `complete` until the steps below are done in order.
+
+- [ ] Finish the rerun. Done on 12-10, in Dropbox: `clean/nfip_policies_state/{fl,la,tx}.dta`,
+      `clean/nfip_policies_panel.dta` (34,583,864 home-years), `clean/nfip_policies_property.dta`
+      (6,331,289 homes; was 7,110,507 ids) and `build/nfip_hma_panel.dta`. Still to do:
+      1. `nfip_policy_years` switch (`build_nfip_policy_years.py`): `clean/nfip_policy_years.parquet`
+         is from 11-09 and is read by the matcher next to the property snapshot.
+      2. Matching steps 3-4 on Torch, then `parquet_dta`. The link files in
+         `build/nfip_attom_property/` (10-22) are keyed on the old `property_id_state`. An id that
+         was the first record of its home keeps its number; a later record's id no longer exists,
+         so its link is lost in `complete` (about one record in ten is a later record).
+      3. `attom_value` and `attom_value_dta` (values hang on the assigned ATTOM id).
+      4. `complete`. The `analysis.dta` on disk (12-09) predates the chaining.
+- [ ] `build/complete.do` does not run as written (read 12-10, not run). It labels `elev_funded`,
+      which nothing creates (line 111); labels `permit_covered_strict` and `nfip_flip` after
+      dropping them (lines 115-116; the drop list's `permit_covered_str` abbreviates the first);
+      formats `hma_spend` after `drop hma*` (line 120); has a `stop` before the extract; and
+      prints a stale `r(N)` in the SFHA message (line 90).
+- [ ] Two versions of `complete`. `build/complete.do` is Vendela's (the `elev_*` names, `bfe`);
+      `build/complete_anna.do` is Anna's 12-09 version unchanged (lift-rule drop, permit-coverage
+      drop, `permit_dead`, classifier flags), kept at the 12-10 merge and not run by `master.do`.
+      `es_elevation.do` and `claims_by_floor_height.do` read `permit_lift` and `permit_dead`,
+      which only Anna's version carries (and `permit_lift` only once the link files are rebuilt:
+      the 10-22 files do not have it). Decide which of her sample rules go into `complete.do`,
+      then delete `complete_anna.do`. Anna: your `complete.do` on GitHub was replaced by
+      Vendela's on 12-14; yours is `complete_anna.do`.
+- [ ] The state files in Dropbox were built with a ceiling of 9,000 ft on `bfe` and
+      `lowest_floor_elevation`; `clean_nfip_policies.do` now says 8,750. A handful of Texas rows
+      differ (the largest floor elevation in the panel is exactly 9,000). Picked up at the next
+      rerun of `clean_nfip_policies`; not worth a rerun on its own.
+- Backups of the six pre-chaining files (state files, panel, property snapshot, `nfip_hma_panel`;
+  11 GB) are on Vendela's Mac in `~/climate_investments_backups/nfip_pre_chaining_2026-12-10/`,
+  outside Dropbox and iCloud. Delete once the rerun is through `complete`.
 
 ### The NFIP-to-ATTOM link (build, Vendela)
 
@@ -49,25 +86,54 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
       construction year. Tested and not worth adding: ZIP, base flood elevation, coverage,
       primary residence against owner-occupied or mailing ZIP, basement or elevated flag
       against foundation, living area. Not yet tried: the FIRM map panel number.
-- [ ] Chain records into homes first. This is the one clear error in the build.
-      `property_id` is block group x construction date x new-business date
-      (`clean_nfip_policies.do:53`), so a home whose policy restarts gets a new id. In Texas
-      high-risk zones at least a quarter of ids continue a home already counted (528k ids, about
-      379k homes). When one id ends and another with the same block group and exact construction
-      date starts within 45 days, floors agree for 95% and replacement cost is within 2% for 74%
-      (ids that overlap in time, so two homes for certain: 70% and 17%). Consequences now: cells
-      are inflated, the one-to-one pairing puts one home's two ids on two different houses, and
-      the home's claim history is cut at the restart. Chain on block group, exact construction
-      date, the handover timing, floors and replacement cost before the match. Less certain for
-      the 59% of ids whose construction date is a default (Jan 1 or Jul 1). Needs a rerun from
-      `clean_nfip_policies` through matching steps 3-4 and `complete`.
-      What it does not fix (checked 12-09, 742 Texas tier-1 lift homes): the cell falls from a
-      median of 26 ids to 22 homes if only handovers are chained, 16 at the very most, but the
-      candidates insured in the permit year stay at a median of 10, because ids in force in the
-      same year are already different homes. All counts are homes (ids), not policy-years.
-      So chaining shrinks the cell by 15% (38% at most) and repairs histories and
-      double-assigned homes, but under the matcher's rule that the permit house goes to an id
-      insured in the permit year, the lift flag still picks among the same 10.
+- [x] Chain records into homes (done 12-10 in `clean_nfip_policies.do`, block "Chain records into
+      homes"). `property_id` was block group x construction date x new-business date, so a home
+      whose policy restarts got a new id. Rule: a record that starts on the exact day another
+      record in its block group x construction date ends (cancellation date, else termination
+      date) is the same home and takes the first record's id, unless two records end that day or
+      the number of floors differs. No window: among pairs in a cell there are about 19k for each
+      day of gap and 808k at day zero, and pairs 1 to 45 days apart look like chance (floors
+      equal 72%, replacement cost within 2% for 12-14%, against 97.6% and 76.6% at day zero), so
+      the 45-day window proposed on 12-09 is not used. The link is one-to-one for 99.7% of
+      records with an exact construction date and 98.1% with a default one (1 Jan or 1 Jul).
+      Records -> homes: FL 3,701,185 -> 3,274,651 (-11.5%), LA 1,243,223 -> 1,085,174 (-12.7%),
+      TX 2,160,004 -> 1,971,464 (-8.7%); the 12-09 guess of a quarter of Texas ids was too high.
+      75% of the earlier records expired (not cancelled), and a purchase date falls near the
+      restart for 17%, so these are mostly restarts, not sales. 437k of the 797k links fall in
+      2010-2011 (cause not found). A quarter of links change flood zone; 131k go from high to
+      low risk, 83% of them in 20 county-years (Broward 2013-16, Orleans 2015-16, Jefferson
+      2017-18, Palm Beach 2016-17), which look like map revisions.
+      Effect on the match cell (block group x zone x construction year, the cell of a typical
+      home): median FL 19 -> 17, LA 11 -> 9, TX 18 -> 16; cells holding a tier-1 retrofit-permit
+      home 11 -> 10, 16 -> 12, 18 -> 16. Not retested: the 12-09 finding that the candidates
+      insured in the permit year (median 10 in Texas) do not fall, because records in force in
+      the same year are already different homes.
+      What it changed downstream: where a home has two records with a policy in the handover
+      year (0.2-0.7% of home-years) the newer record's row is kept; `merge_nfip_hma.do` gives
+      every year of a home the repetitive-loss flags of any of its records (8,086 of 64,115
+      flagged homes had the flag on only some records).
+      Left open:
+      1. Claims filed in a handover year under the record whose row was dropped do not merge:
+         442 claim-years, about $0.04 bn of $27.27 bn. The claims and multiple-loss merges
+         still key on the record (block group, construction date, start date).
+      2. Records of one home that overlap in time are not chained (e.g. two records starting
+         9 Oct 2009 and 9 Oct 2013 in one cell), and 0.4-0.5% of records have a look-alike under
+         a different construction date.
+      3. The first-policy-year snapshot gives a chained home the zone of its first record. The
+         sale-date tier below needs every record's start date: a home now has several, still on
+         the panel rows as `originalnbdate`.
+- [x] Elevation-certificate fields cleaned in `clean_nfip_policies.do` (12-10; `bfe` is new and
+      flows to the panel). Rules, in order: `bfe` and `lowest_floor_elevation` outside -100 to
+      8,750 ft, above 350 ft in Florida or above 550 ft in Louisiana are missing (9990 and the
+      990-999 family are codes; 338k rows carry 9990); the floor is set to missing where it is
+      more than 1 ft off `elevation_difference + bfe` (3.7% FL, 3.5% LA, 7.3% TX of rows with all
+      three; the difference is the rated field, so it is the one trusted); a missing difference
+      is filled from floor minus BFE, rounded to the foot; differences beyond +/-30 ft are
+      missing; then each field is filled forward within the home from its last earlier value
+      (never backward, so a certificate filed after a lift does not reach the years before it).
+      Not handled: BFE and floor values of exactly 0 (real in Louisiana, mostly blanks in
+      Florida and Texas), and Texas BFEs that are depths, not elevations. No flag variables were
+      added, by choice.
 - [ ] Sale-date tier. Before the rank pairing, pair a house with the record in its cell whose
       start date (or `propertyPurchaseDate`, where filled) falls within about a week of a recorded
       sale of that house. Size of the gain, Texas: a record in the cell starts within a week of a
@@ -79,16 +145,26 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
       records in force in the permit year and how many there are. The analysis can then use the
       probability (lifted houses over insured homes in the cell) instead of a flag that is
       usually on the wrong record.
-- [ ] Louisiana: drop the coarse cells without a construction year? (Vendela leaning yes, 12-10.)
+- [ ] Drop local geographies whose assessor consistently reports no construction year, as in
+      much of Louisiana (Vendela, 12-10; to do later, not urgent).
       Homes matched without one (tier 15, block group x zone) are still in the Dec 4
       `analysis.dta`: 1,113 lift homes, median cell 423 records. The cause is ATTOM, not the
       match order: 72% of Louisiana ATTOM properties never carry a construction year in any tax
       year (58% of single-family, use code 385; 2.78M properties in `la_attom_geocoded.parquet`),
       and it goes by parish: Jefferson, Ascension, Calcasieu and Livingston about 100% missing,
-      Caddo 90%, East Baton Rouge 67%, Orleans 24%, St. Tammany 22%. Dropping tier 15 therefore
-      removes whole parishes (Jefferson first), not a random slice. Decide the rule (drop tier 15
-      everywhere, or Louisiana only), where it is applied (`nfip_attom.py` or `complete.do`), and
-      report how many homes and lift homes are left by parish.
+      Caddo 90%, East Baton Rouge 67%, Orleans 24%, St. Tammany 22%.
+      Apply the rule at the census block group, the unit of the match cell, not the parish
+      (Vendela, 12-10). Single-family homes with a block group (1.25M; another 135k have none):
+      48% sit in block groups where 90% or more lack a year, 33% where under 10% do, and 20% in
+      between (799 of 4,257 block groups). Most parishes are all one or the other, so parish
+      and block group agree there; the block group matters in East Baton Rouge (block groups
+      run from 16% to 94% missing), Terrebonne (19% to 94%), Lafourche (33% to 62%) and Rapides
+      (4% to 48%). Cutoff: maybe 50%, to be decided (Vendela, 12-10). At 50% Louisiana
+      loses 2,415 of 4,257 block groups and 56% of single-family ATTOM homes; in the block
+      groups kept, 9% of homes lack a year; only 152 block groups (55k homes) sit between 40%
+      and 60%, so the exact cutoff moves little. Still to settle: the cutoff, where the rule
+      is applied (`nfip_attom.py` or `complete.do`), and how many homes and lift homes are left.
+      Check Texas and Florida against the same rule.
 - [ ] Elevation costs: decide how ATTOM house characteristics reach the data (12-10). Started:
       `build/permit_homes.py` joins building area, lot, bedrooms, baths and construction year
       onto the screened elevation-permit addresses by ATTOMID (`build/permit_homes.dta`, written
@@ -104,10 +180,50 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
          `cl_home_addition` (R2 0.47 without them in the earlier test).
       3. Another pass through the elevation screen once Anna has committed her classifier.
       4. Then merge `elev_cost.dta` into `complete.do` on the assigned ATTOMID.
-- [ ] `permit_lift` and `permit_dead` are read by `es_elevation.do` and
-      `claims_by_floor_height.do` but no script in the repo creates them. Anna: commit the
-      `complete.do` (or whichever script) that built the Dec 4 `analysis.dta`. Until then nobody should rerun
-      `complete`: it would overwrite the file without those two variables.
+- [ ] NFIP policies: FEMA has replaced the file we use (12-12). `raw/FimaNfipPoliciesV2.csv`
+      (downloaded 2026-05-30) is version 2, which is no longer in the OpenFEMA catalogue; the
+      current file is NFIP Redacted Policies v3 (87 fields, 74.8M records, policies through
+      2026-09, CSV and parquet at fema.gov/about/reports-and-data/openfema/v3/). New fields:
+      `foundationType` (slab, basement, crawlspace, three elevated types), `fullRiskPremium`,
+      `buildingPurpose`, `seasonallyOccupied`, `buildingOverWaterType`, `asOfDate`; the block
+      group is now `censusGeoid`. Checked on 2,000 Louisiana single-family records per year
+      pulled from the API (first week of March): for Risk Rating 2.0 policies (2023, 2025, 2026)
+      foundation type and full-risk premium are 100% filled, median full-risk premium about
+      $1,200 against $600 paid in 2023. Before Risk Rating 2.0 foundation type is code 0
+      (not in the dictionary) for 64% in 2015 and 34% in 2020, and the full-risk premium is
+      filled for 36% and 66%; one home carries the same full-risk value in 2020 and 2023, so the
+      early values look back-filled from the later rating, not contemporaneous (not verified
+      beyond that). Still no field for elevated machinery, flood openings or first-floor
+      height. Not downloaded. Do it with the next rerun of the policies chain: download v3,
+      compare with v2 on the shared fields, then use foundation type in `impute_elev_cost.do`.
+      Timing, from the OpenFEMA changelog: v3 of both policies and claims came out in July 2026;
+      v2 was frozen as of 2026-06-01 and its endpoints were due for removal on 2026-10-15. Our
+      claims file (`raw/FimaNfipClaimsV2.csv`, 2026-04-03) is also v2.
+      Claims v3 (checked 12-12 on the field list and Louisiana API samples of 3,000 claims for
+      2005, 2016, 2021, 2024): 84 fields against our 73, 2,731,064 records against our 2,719,735
+      (ours end with losses in 2026-02, v3 in 2026-11). New: `foundationType` (code 0 for every
+      sampled claim before Risk Rating 2.0, real values in 2024), `interiorWaterDepth` and
+      `exteriorWaterDepth` (0% filled in 2005, 6% in 2016, 67-92% in 2021, about 80% in 2024),
+      `openDate`, `mostRecentPaymentDate`, five recovery amounts (almost never filled),
+      `preFirmIndicator`. To check on the full file: `censusGeoid` was filled for 75% of the 2005
+      sample against 99% for the block group in our v2 file; the sample is not random, but the
+      home id is built on the block group and 2005 is Katrina.
+      Multiple loss: no new version. Same 27 fields, 241,056 records against our 240,263
+      (2026-06-12); a refresh only.
+      What the scripts need for v3 (nothing changed yet):
+      1. `censusBlockGroupFips` is now `censusGeoid` in policies and claims (`property_id` in
+         `clean_nfip_policies.do`, `clean_nfip_claims.do`); multiple loss keeps `censusBlockGroup`.
+      2. Policies no longer carry `censusTract` or `countyCode` (kept at
+         `clean_nfip_policies.do:181`, `prep_nfip_policies.do:48`): take the first 11 and 5
+         digits of `censusGeoid`. Claims keep `countyCode`.
+      3. `rateMethod` is `RE`, not `RatingEngine`: `risk_rating_2`
+         (`clean_nfip_policies.do:59`) would be 0 for every policy without an error.
+      4. File names: `NfipPoliciesV3`, `NfipClaimsV3` (`extract_nfip_policies.py`,
+         `clean_nfip_claims.do:18`). `id` is an integer, `crsClassificationCode` is `crsClassCode`.
+      5. `property_id` is an `egen group`, so every id changes: the link files in
+         `build/nfip_attom_property/` have to be rebuilt (matching steps 3-4 on Torch) before
+         `complete`. Keep the v2 files in `raw/archive/`: FEMA has removed them, so they cannot be
+         downloaded again.
 - [ ] Ground elevation as a match key (Texas; half of high-risk records carry the surveyed ground
       elevation). Tested 12-09 on 825 known-right pairs with rooftop address points (National
       Address Database via Overture, matched on house number, street and ZIP for 849 of 1,200
@@ -235,9 +351,10 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
 
 ### Repo and files
 
-- [ ] Twelve tracked files have uncommitted changes on Vendela's machine (`git status`), plus the
-      untracked `analysis/elevation.do`, `build/permit_homes.py` and `build/impute_elev_cost.do`.
-      Commit or discard.
+- [x] Vendela's uncommitted work was committed on 12-10 (checkpoint `4087ac5`), Anna's 12-09
+      build chain merged (`13569fe`), and the chaining session committed and pushed on 12-14.
+- [ ] `../README.md` is out of date (still `clean_fma`, `prep_fma`, `merge_nfip_fma`; no
+      chaining, `keep_gained` or `nfip_policy_years`). Rewrite it from `CLAUDE.md`.
 - [ ] Both of us: send LaTeX Workshop build files to a folder outside Dropbox, to stop the
       conflicted copies of the deck.
 

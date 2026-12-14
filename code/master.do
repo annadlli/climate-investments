@@ -66,7 +66,7 @@ local clean_permits                     = 0 // screen ATTOM permits to home elev
 local keep_gained                       = 0 // 12-09: of the permit addresses the recover switch adds, keeps the 241 read by hand as lifts
 local geocode_permits                   = 0 // fill missing permit ZIP codes and block groups from the geocode cache ( 10-20: no Census call)
 local clean_permit_coverage             = 0 // ATTOM permit counts by county/ZIP/city x year; coverage flags (needs geocoded ATTOM)
-local clean_nfip_policies               = 0 // clean NFIP policies data
+local clean_nfip_policies               = 1 // clean NFIP policies data
 local clean_nfip_claims                 = 0 // clean NFIP claims data
 local clean_nfip_multiple_loss          = 0 // clean NFIP multiple-loss data
 
@@ -85,7 +85,7 @@ local attom_value                       = 0 // ATTOM market value for matched pr
 local attom_value_dta                   = 0 // one Stata copy of the value files
 local permit_homes                      = 0 // elevation-permit addresses with matched ATTOM property and house characteristics
 local impute_elev_cost                  = 0 // clean permit job values and impute missing elevation costs
-local complete                          = 1 // compile final analysis dataset 
+local complete                          = 0 // compile final analysis dataset 
 
 // iv) Descriptives
 local summary_table                     = 0 // create summary statistics table
