@@ -16,8 +16,13 @@ entries, not tasks. On 12-09 the entries about things that no longer exist were 
 permit data (ATTOM permits replaced it on 10-02), the multi-source elevation variable and by-source
 event study (removed 10-02), scripts since archived, changes that were reverted, and the September
 deck draft. They are in git: `git show 3a7fdb1:code/TODO.md`. The numbers here come from scratch
-checks on 12-08 and 12-09 against the Dec 4 `analysis.dta` and the link files in
-`build/nfip_attom_property/`. The scratch scripts are not in the repo.
+checks on 12-08 and 12-09 against the Dec 4 `analysis.dta`, and on 12-10 against the Dec 9
+`analysis.dta`, with the link files in `build/nfip_attom_property/` (10-22). All of them predate
+the chaining of records into homes, so they are on the old ids. The scratch scripts are not in
+the repo. Those behind the 12-10 entries are kept in Dropbox,
+`output/claude_scratch/code_2026-12-10/` (matched event study and floor-height gradient at the
+top level, the key tests in `keys/`). Their intermediate files were temporary and are gone, so
+each needs its inputs rebuilt before it runs again.
 
 ### Where the build stands (12-14) — read this first
 
@@ -100,6 +105,12 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
       construction year. Tested and not worth adding: ZIP, base flood elevation, coverage,
       primary residence against owner-occupied or mailing ZIP, basement or elevated flag
       against foundation, living area. Not yet tried: the FIRM map panel number.
+      Read on 12-10: the keys help but do not rescue the link in cells the size of the real
+      lift cells, most of the gain is from the date keys, and every test is Texas only. The
+      key search stops here; the analysis uses a confident subset instead (Analysis section).
+      Terrain for the ground-elevation key came from the USGS 3DEP `getSamples` service in
+      batches of 60 points (`keys/get.sh` in the scratch folder above; the single-point
+      service is too slow).
 - [x] Chain records into homes (done 12-10 in `clean_nfip_policies.do`, block "Chain records into
       homes"). `property_id` was block group x construction date x new-business date, so a home
       whose policy restarts got a new id. Rule: a record that starts on the exact day another
@@ -334,6 +345,10 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
       $1,270 a year less than their controls (SE 670): 2 claims in 144 home-years against 45
       in 2,181. That is not distinguishable from zero. Standard errors cluster on the lifted
       home's stack (only 7 counties). No ppmlhdfe on this machine.
+      Read on 12-10 (Vendela): the premium drop is real and confirms the confident links; the
+      event study gives no causal estimate for claims; the flagged lifts are mostly wrong
+      homes. Scratch code: `build2.do`, `setA.do`, `prep.do`, `stack.do`, `figs.do`, `post.do`
+      in `output/claude_scratch/code_2026-12-10/`.
 - [ ] Floor-height gradient within block group x zone x year (12-10, scratch; figure
       `output/claude_scratch/claims_by_floor_height_within_cell.png`). Never-permitted homes
       with a certificate, 8.6 million home-years, controls for construction decade x FIRM,
@@ -344,6 +359,10 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
       by 45% to 50% from any start between -3 and +1 ft. Floor height varies by a standard
       deviation of 2.1 ft inside a cell. The first certificate value is noisy, which flattens
       the curve; lifted homes are far riskier than the average certificate home.
+      Over 30 years at 3% that is about $27k from -3 ft and $8k from BFE. Home-years with no
+      claim are in as zeros; uninsured years are absent. Scratch code: `grad2.do` in
+      `output/claude_scratch/code_2026-12-10/`. Open: whether to build this into
+      `descriptives/claims_by_floor_height.do` as the main evidence on what a lift is worth.
 - [ ] The NFIP `elevated` flag is a foundation type, not a lift: 41% of the 177 best-linked lift
       homes carry it from their first policy year, years before the permit, and their permit
       text is a whole-house lift for about 64 of the 69 with a description. Do not read it as
