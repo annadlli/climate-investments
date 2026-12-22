@@ -164,12 +164,14 @@ def main() -> None:
     work = data / "build" / "attom_geocode" / f"{tag}_addr"
 
     # step one: block groups per property
+    geocoded = data / "build" / "nfip_attom_pipeline_v2" / "geocoded"
+    geocoded.mkdir(parents=True, exist_ok=True)
     blockgroups_base = (Path(args.blockgroups_out) if args.blockgroups_out else
-                        data / "build" / f"{tag}_attom_blockgroups")
+                        geocoded / f"{tag}_attom_blockgroups")
     fan_blockgroups(work, blockgroups_base, store_path(data, state))  
 
     # step two: the property x tax-year panel everything downstream reads
-    output = Path(args.out) if args.out else data / "build" / f"{tag}_attom_geocoded.parquet"
+    output = Path(args.out) if args.out else geocoded / f"{tag}_attom_geocoded.parquet"
     tmp = Path(args.tmp) if args.tmp else work / "duckdb_tmp"
     join_attom(parquet, Path(f"{blockgroups_base}.parquet"), output, args.sample, args.memory, tmp)
 

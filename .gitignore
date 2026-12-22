@@ -22,3 +22,6 @@ output/
 # Stata batch logs
 *.log
 tmp/
+
+# Python environment built by `uv sync` from pyproject.toml and uv.lock
+.venv/

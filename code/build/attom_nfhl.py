@@ -39,13 +39,24 @@ def parse_args() -> argparse.Namespace:
     # where the data lives, which state, and which NFHL download to read
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, help="Two-letter state abbreviation.")
-    parser.add_argument("--nfhl", required=True,
+    parser.add_argument("--data", default=None,
+                        help="Data root (from master.do); the three paths below default to their places under it.")
+    parser.add_argument("--nfhl", default=None,
                         help="An NFHL .gdb/.gpkg, or a folder of state-FIPS subfolders "
                              "such as nfhl/50/NFHL_50_20161207.gdb.")
-    parser.add_argument("--points", required=True,
+    parser.add_argument("--points", default=None,
                         help="ATTOMID-level geocode parquet from step 1.")
-    parser.add_argument("--out", required=True, help="Output parquet path.")
-    return parser.parse_args()
+    parser.add_argument("--out", default=None, help="Output parquet path.")
+    args = parser.parse_args()
+    if args.data:
+        data, st = Path(args.data), args.state.lower()
+        match = data / "build" / "nfip_attom_pipeline_v2"
+        args.nfhl = args.nfhl or str(data / "raw" / "nfhl" / "nfhl")
+        args.points = args.points or str(match / "geocoded" / f"{st}_attom_geocoded.parquet")
+        args.out = args.out or str(match / "nfhl_matches" / f"{st}_attom_nfhl.parquet")
+    elif not (args.nfhl and args.points and args.out):
+        parser.error("give --data, or all of --nfhl, --points and --out")
+    return args
 
 #kept as state by state differs
 def resolve_nfhl(path: Path, state: str) -> Path:
@@ -228,6 +239,7 @@ def main() -> None:
 
     # write the property-level flood file
     out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
     result.to_parquet(out, index=False)
     print(f"Saved: {out}")
 

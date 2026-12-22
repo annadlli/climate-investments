@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman, Anna Li
-Date: 2026-12-09
+Date: 2026-12-20
 
 Description: Prepares the final analysis dataset.
 
@@ -19,7 +19,7 @@ foreach st of local states {
     append using "`data'/build/nfip_attom_property/`stl'_nfip_attom_property.dta", ///
         keep(state property_id_state assigned_attomid permit_elevated permit_elevation_year ///
              permit_retrofit permit_project_value permit_funding_type ///
-             attom_flood_risk_key permit_completed permit_year_issued permit_status) // 
+             permit_completed permit_year_issued permit_status) //
 }
 isid state property_id_state
 tempfile links
@@ -86,9 +86,6 @@ drop if policy_year > 2025
 
 * Restrict to SFHAs
 // Note: This is where the premium subsidies have the most bite
-replace sfha = (attom_flood_risk_key == "high_risk") if mi(sfha) & !mi(attom_flood_risk_key)
-di in red "Dropping `=r(N)' properties with missing SFHA status" // DO WE NEED THIS???
-drop attom_flood_risk_key
 keep if sfha == 1
 
 * Drop properties whose id covers several structures (claim exceeds coverage)
@@ -108,16 +105,13 @@ label var elev_nfip                "NFIP elevated-building flag (status, not use
 label var elev_attom               "Elevated per ATTOM permit: 1 from the permit year on"
 label var elev_attom_ever          "Elevation permit observed (ATTOM building permit, retrofit)"
 label var elev_year                "Elevation year (permit finaled year, else last status year, else issue year)" // 
-label var elev_funded              "Grant named in the permit text"
 label var property_value           "ATTOM market value in nearest tax year (2023 $)"
 label var elev_cost                "Elevation cost: declared job value on the permit (2023 $)"
 label var elev_description         "Permit description"
-label var permit_covered_strict    "County-year has >= 1 ATTOM permit per 100 properties"
-label var nfip_flip                "Year the NFIP elevated flag flips 0 to 1 (kept, not used)"
 
 * Format variables in $ values 
 format property_value elev_cost premium policy_cost coverage_building ///
-claim cumulative_claims claim_icc hma_spend %12.0f
+claim cumulative_claims claim_icc %12.0f
 
 * Save analysis dataset
 order state property_id policy_year construction_year property_value post_firm ///     
@@ -127,8 +121,6 @@ order state property_id policy_year construction_year property_value post_firm /
 sort state property_id policy_year
 compress
 sa "`data'/analysis/analysis.dta", replace
-
-stop 
 
 * Save extract that can be used for Claude
 checksum "`data'/analysis/analysis.dta"

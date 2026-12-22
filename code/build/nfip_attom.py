@@ -10,6 +10,7 @@ records pick up a property value and an elevation-permit flag. Use NFHL zones an
 from __future__ import annotations
 
 import argparse
+import tempfile
 from pathlib import Path
 
 import duckdb
@@ -146,21 +147,37 @@ def risk(series: pd.Series) -> pd.Series:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--state", required=True)
-    p.add_argument("--properties", required=True,
+    p.add_argument("--data", default=None,
+                   help="Data root (from master.do); the four paths below default to their places under it.")
+    p.add_argument("--properties", default=None,
                    help="clean/nfip_policies_property.dta (first-policy-year snapshot, all states)")
-    p.add_argument("--attom", required=True, help="{state}_attom_geocoded.parquet")
-    p.add_argument("--attom-nfhl-permits", required=True)
-    p.add_argument("--out", required=True)
-    p.add_argument("--tmp", required=True)
+    p.add_argument("--attom", default=None, help="{state}_attom_geocoded.parquet")
+    p.add_argument("--attom-nfhl-permits", default=None)
+    p.add_argument("--out", default=None)
+    p.add_argument("--tmp", default=None, help="DuckDB spill directory (default: under the system temp folder).")
     p.add_argument("--use-codes", default="376,380,382,383,385,386",
                    help="ATTOM property_use_std codes eligible as candidates. "
                         "Default is the six agreed single-family codes; use 'all' to disable.")
-    p.add_argument("--add-tier-15", action="store_true",
+    p.add_argument("--add-tier-15", action=argparse.BooleanOptionalAction, default=True,
                    help="Add the block group x flood zone fallback that ignores construction "
                         "year, and let year-less ATTOM properties into the pool to reach it.")
-    p.add_argument("--memory", default="64GB")
-    p.add_argument("--threads", type=int, default=4)
-    return p.parse_args()
+    p.add_argument("--memory", default="16GB")
+    p.add_argument("--threads", type=int, default=8)
+    args = p.parse_args()
+    st = args.state.lower()
+    if args.data:
+        data = Path(args.data)
+        match = data / "build" / "nfip_attom_pipeline_v2"
+        args.properties = args.properties or str(data / "clean" / "nfip_policies_property.dta")
+        args.attom = args.attom or str(match / "geocoded" / f"{st}_attom_geocoded.parquet")
+        args.attom_nfhl_permits = args.attom_nfhl_permits or str(match / "attom_permits" / f"{st}_attom_permits.parquet")
+        args.out = args.out or str(match / "nfip_attom_property" / f"{st}_nfip_attom_property.parquet")
+    elif not (args.properties and args.attom and args.attom_nfhl_permits and args.out):
+        p.error("give --data, or all of --properties, --attom, --attom-nfhl-permits and --out")
+    args.tmp = args.tmp or str(Path(tempfile.gettempdir()) / "climate_investments_matching" / st / "assignment")
+    for folder in (Path(args.out).parent, Path(args.tmp)):
+        folder.mkdir(parents=True, exist_ok=True)
+    return args
 
 
 def load_properties(path: str, state: str) -> pd.DataFrame: 
@@ -232,6 +249,9 @@ def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str,
     # eligible ATTOM pool: one row each, with NFHL flood zone + elevation flag
     #09-06add in flags carried from attom_permits.py, and fall back to the permit block group when ATTOM's own geocode fails
     year_filter = "TRUE" if allow_missing_construction else "p.construction_year BETWEEN 1700 AND 2027"
+    # A permit-link file written before the lift flag and the permit text existed lacks these columns
+    have = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet({q(enriched)})").fetchall()}
+    opt = lambda col, typ: f"cast({'e.' + col if col in have else 'NULL'} AS {typ}) {col}"
     con.execute(f"""
         CREATE TABLE attom AS
         WITH p AS (
@@ -261,9 +281,9 @@ def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str,
           cast(e.permit_status_last AS varchar) permit_status_last,   
           cast(e.permit_lift_no_flood AS integer) permit_lift_no_flood, 
           cast(e.permit_ancillary AS integer) permit_ancillary,         
-          cast(e.permit_lift AS integer) permit_lift,  -- 11-13
-          cast(e.permit_description AS varchar) permit_description,  -- 11-15
-          cast(e.permit_subtype AS varchar) permit_subtype,          -- 11-15
+          {opt("permit_lift", "integer")},
+          {opt("permit_description", "varchar")},
+          {opt("permit_subtype", "varchar")},
           cast(e.permit_n_classifiers AS integer) permit_n_classifiers,        
           cast(e.permit_cl_home_addition AS integer) permit_cl_home_addition,  
           cast(e.permit_cl_remodel AS integer) permit_cl_remodel,             

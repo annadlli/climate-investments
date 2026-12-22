@@ -44,6 +44,11 @@ def parse_args() -> argparse.Namespace:
         help="Optional column list to keep. Defaults to all columns.",
     )
     p.add_argument(
+        "--exclude",
+        nargs="*",
+        help="Optional columns to leave out, such as long text that Stata would store at full width on every row.",
+    )
+    p.add_argument(
         "--where",
         default=None,
         help="Optional SQL WHERE condition, written using parquet column names.",
@@ -159,12 +164,11 @@ def main() -> None:
     in_path = Path(args.input).expanduser()
     out_path = Path(args.output).expanduser()
 
-    if args.columns:
-        select_sql = ", ".join(quote_ident(c) for c in args.columns)
-    else:
-        select_sql = "*"
-
     con = duckdb.connect()
+    columns = args.columns or [r[0] for r in con.execute(
+        f"DESCRIBE SELECT * FROM read_parquet({quote_sql(str(in_path))})").fetchall()]
+    select_sql = ", ".join(quote_ident(c) for c in columns if c not in (args.exclude or []))
+
     print(f"Reading parquet: {in_path}")
     print(f"Writing dta:     {out_path}")
 

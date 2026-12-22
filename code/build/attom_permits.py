@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import tempfile
 from pathlib import Path
 
 import duckdb
@@ -99,21 +100,33 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data", required=True)
     parser.add_argument("--permits", default=None)
     parser.add_argument("--attom", default=None)
-    parser.add_argument("--attom-nfhl", required=True, help="{state}_attom_nfhl.parquet, the property master")
+    parser.add_argument("--attom-nfhl", default=None, help="{state}_attom_nfhl.parquet, the property master")
     parser.add_argument("--nfhl", default=None,
                         help="NFHL .gdb or folder of state-FIPS subfolders; when given, backfilled "
                              "points get a flood zone and community the same way attom_nfhl.py does")
     parser.add_argument("--out", default=None)
     parser.add_argument("--permits-out", default=None)
-    parser.add_argument("--tmp", default="/tmp")
-    parser.add_argument("--threads", default=4, type=int)
-    parser.add_argument("--memory", default="32GB")
+    parser.add_argument("--tmp", default=None, help="DuckDB spill directory (default: under the system temp folder).")
+    parser.add_argument("--threads", default=8, type=int)
+    parser.add_argument("--memory", default="16GB")
     parser.add_argument("--max-temp", default="200GB")
     parser.add_argument("--exact-only", action="store_true",
                         help="run the six exact tiers only (the pre-09-15 ladder)")
     parser.add_argument("--jw-threshold", type=float, default=0.90)
     parser.add_argument("--jw-margin", type=float, default=0.05)
-    return parser.parse_args()
+    args = parser.parse_args()
+    # Every path defaults to its place under the data root, so master.do passes the root and the state only
+    data, st = Path(args.data), args.state.lower()
+    match = data / "build" / "nfip_attom_pipeline_v2"
+    args.attom = args.attom or str(match / "geocoded" / f"{st}_attom_geocoded.parquet")
+    args.attom_nfhl = args.attom_nfhl or str(match / "nfhl_matches" / f"{st}_attom_nfhl.parquet")
+    args.nfhl = args.nfhl or str(data / "raw" / "nfhl" / "nfhl")
+    args.out = args.out or str(match / "attom_permits" / f"{st}_attom_permits.parquet")
+    args.permits_out = args.permits_out or str(match / "attom_permits" / f"{st}_permits_matched.parquet")
+    args.tmp = args.tmp or str(Path(tempfile.gettempdir()) / "climate_investments_matching" / st / "permits")
+    for folder in (Path(args.out).parent, Path(args.permits_out).parent, Path(args.tmp)):
+        folder.mkdir(parents=True, exist_ok=True)
+    return args
 
 
 def open_duckdb(args: argparse.Namespace) -> duckdb.DuckDBPyConnection:
@@ -630,9 +643,9 @@ def main() -> None:
     data = Path(args.data)
 
     permits_path = Path(args.permits) if args.permits else data / "clean" / "permit_elevations_zipfilled.dta"
-    attom_input = args.attom or str(data / "raw" / "attom" / f"attom_{state.lower()}.parquet")
-    out_path = Path(args.out) if args.out else data / "build" / f"{state.lower()}_attom_permits.parquet"
-    permits_out = Path(args.permits_out) if args.permits_out else data / "build" / f"{state.lower()}_permits_matched.parquet"
+    attom_input = args.attom
+    out_path = Path(args.out)
+    permits_out = Path(args.permits_out)
 
     con = open_duckdb(args)
 

@@ -24,7 +24,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import pandas as pd
-import requests
 
 
 BATCH_URL = "https://geocoding.geo.census.gov/geocoder/geographies/addressbatch"
@@ -112,7 +111,7 @@ def prepare_addresses(street: pd.Series, city: pd.Series, state: pd.Series) -> p
     s, c, t = clean_text(street), clean_text(city), clean_text(state)
     out = pd.DataFrame({"street": s.str.strip(" ,"), "city": c, "state": t}, index=street.index)
     slow = s.str.contains(r"[,\\]|subdiv", case=False, regex=True).to_numpy()
-    slow |= pd.Series([bool(cv) and cv.lower() in sv.lower() for sv, cv in zip(s, c)], index=s.index).to_numpy()
+    slow = slow | pd.Series([bool(cv) and cv.lower() in sv.lower() for sv, cv in zip(s, c)], index=s.index).to_numpy()
     if slow.any():
         rows = [prepare_census_address(a, b, d) for a, b, d in zip(s[slow], c[slow], t[slow])]
         out.loc[slow, ["street", "city", "state"]] = pd.DataFrame(rows, index=out.index[slow],
@@ -257,6 +256,8 @@ def write_chunks(addresses: pd.DataFrame, folder: Path) -> list[Path]:
 
 def geocode_chunk(chunk: Path, output: Path, vintage: str) -> str:
     # Send one batch to Census and save the response
+    # Imported here: the scripts that only read the address store import this module and need no request library
+    import requests
     try:
         with chunk.open("rb") as handle:
             response = requests.post(BATCH_URL, files={"addressFile": (chunk.name, handle, "text/csv")},

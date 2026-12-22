@@ -1,0 +1,28 @@
+[project]
+name = "climate-investments"
+version = "0.0.0"
+description = "Flood-mitigation home elevations and the allocation of FEMA mitigation funding: Python side of the data pipeline"
+requires-python = ">=3.12"
+# Exact versions for the packages the pipeline's output depends on, so every machine builds the same files.
+dependencies = [
+    "pandas==3.1.2",
+    "numpy==2.5.5",
+    "duckdb==2.0.1",
+    "pyarrow==26.0.1",
+    "geopandas==1.2.1",
+    "pyogrio==0.13.0",
+    "shapely==2.2.0",
+    "pyproj==3.8.0",
+    "pyreadstat",
+    "requests",
+    "pillow",
+    "matplotlib",
+    "openpyxl",
+]
+
+# deweydatapy, which prepare/import_dewey.py and prepare/import_attom_permits.py use for the
+# Dewey downloads, is not on PyPI: install it from Dewey's repository on the machine that downloads.
+
+# The scripts are run by path from master.do, so there is nothing to build or install.
+[tool.uv]
+package = false
