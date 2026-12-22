@@ -1,14 +1,18 @@
 # CLAUDE.md
 
-Entry point for every coding agent on this repo (Claude Code, Codex, Cursor, ...). Three files, read
-all three at session start:
+Entry point for every coding agent on this repo (Claude Code, Codex, Cursor, ...). Five files, read
+all five at session start:
 
 1. **[CONVENTIONS.md](CONVENTIONS.md)** — the rules: naming, paths, banners, comments, Stata, workflow.
    Follow them. **Vendela-owned**: agents on her machine may edit it on her behalf; everyone else,
    including Anna's agents, proposes changes to her.
-2. **[TODO.md](TODO.md)** — open tasks and handoff. **Report the open items to the user at session start.**
-3. This file — stable project knowledge: pipeline, layout, data sources. Not a task list, not a
-   restatement of the rules. See `../README.md` for the overview.
+2. **[HANDOFF.md](HANDOFF.md)** — where the project stands and what is open, rewritten in place. **Report the open items to the user at session start.**
+3. **[SESSION_LOG.md](SESSION_LOG.md)** — dated history, newest session at the top. Read the top entry at
+   session start; add an entry at session end. It is long: read the top entry, search the rest.
+4. **[TODO.md](TODO.md)** — Vendela's own to-do entries, recorded only when she raises them. Never add,
+   reword or remove one unasked.
+5. This file — stable project knowledge: pipeline, layout, data sources. Not a task list, not a
+   restatement of the rules. See `README.md` for the overview.
 
 ## Project
 
@@ -34,6 +38,10 @@ and everything derives from them:
 Paths follow the **args-pass** convention — see [CONVENTIONS.md](CONVENTIONS.md) §3. (Roots live only
 in `master.do`; no hardcoded user paths in scripts.)
 
+Python runs from the repo's `.venv`, built by `uv sync` from `pyproject.toml` and `uv.lock`; `master.do`
+points at it on every machine. The prepare steps and `attom_geocode` run on Torch (the shell drivers in
+`slurm/` wrap the same scripts); every later step runs on a laptop from `master.do`.
+
 ## Pipeline (`master.do`, construction only)
 
 ```
@@ -58,13 +66,16 @@ build/prep_hma.do                 -> clean/hma_zip.dta + clean/hma_county.dta
 build/prep_nfip_policies.do       -> clean/nfip_policies_panel.dta + clean/nfip_policies_property.dta  (panel; first-policy-year snapshot for the matcher)
 build/build_nfip_policy_years.py  -> clean/nfip_policy_years.parquet    (the years each home is insured, from the panel; read by the matcher)
 build/merge_nfip_hma.do           -> build/nfip_hma_panel.dta             (NFIP property-year panel + claims, multiple-loss, HMA)
-slurm/run_property_matching.sh    -> build/nfip_attom_pipeline_v2/...     (ATTOM geocode / NFHL / permit link (attom_permits.py) / NFIP assignment (nfip_attom.py))
-build/parquet_dta.py              -> build/nfip_attom_property/{st}_nfip_attom_property.dta
+build/attom_geocode.py            -> build/nfip_attom_pipeline_v2/geocoded/{st}_attom_geocoded.parquet  (property x tax year panel with block group; the only step after the extracts that reads raw ATTOM, so it runs on Torch; everything below runs on a laptop)
+build/attom_nfhl.py               -> build/nfip_attom_pipeline_v2/nfhl_matches/{st}_attom_nfhl.parquet  (flood zone and NFIP community of each ATTOM property)
+build/attom_permits.py            -> build/nfip_attom_pipeline_v2/attom_permits/{st}_attom_permits.parquet  (elevation permits linked to ATTOM properties)
+build/nfip_attom.py               -> build/nfip_attom_pipeline_v2/nfip_attom_property/{st}_nfip_attom_property.parquet  (one ATTOM property per NFIP home, by tiered cells)
+build/parquet_dta.py              -> build/nfip_attom_property/{st}_nfip_attom_property.dta  (Stata copy, without the permit text)
 build/attom_value.py              -> build/attom_value/{st}_attom_value.parquet  (property x tax year market value, 2023 $; parquet_dta -> .dta for matched properties)
 build/permit_homes.py             -> build/permit_homes.dta               (one row per elevation-permit address with its matched ATTOM property and house characteristics; switch off)
 build/impute_elev_cost.do         -> build/elev_cost.dta                  (permit job values cleaned, missing elevation costs imputed from year, location and living area; switch off, not yet read by complete.do)
 build/complete.do                 -> analysis/analysis.dta                 (property-year analysis set: panel + ATTOM property / permit links + ATTOM value + permit-based elevation (elev_attom, elev_attom_ever, elev_year, elev_cost) + NFIP flag elev_nfip and certificate fields bfe, elev_difference, lowest_floor_elev)
-build/complete_anna.do            -> not run by master.do               (Anna's version of complete.do: lift-rule and permit-coverage drops, permit_dead, classifier flags; to be reconciled, see TODO.md)
+build/complete_anna.do            -> not run by master.do               (Anna's version of complete.do: lift-rule and permit-coverage drops, permit_dead, classifier flags; to be reconciled, see HANDOFF.md)
 descriptives/summary_table.do     -> ../output/tables/summary_table.xlsx     (summary_table switch)
 descriptives/histograms.do        -> ../output/figures/{claims,elevation_cost}_histogram.png + claims_vs_elevation_cost.png
 build/alternates/attom_value_cells.py -> build/{state}_attom_value_{zip,county}_{year,decade}.dta
@@ -121,9 +132,8 @@ Data (Dropbox `Flooding/Empirical/Data/`): `raw → clean → build → analysis
 ## Active data sources
 
 ATTOM building permits (FL LA TX; Builty permits until 2026-10-02), ATTOM property values, FEMA **HMA (home-elevation grants, all programs)**, FEMA NFIP **claims** and
-**policies**. The NFIP policies and claims files in `raw/` are OpenFEMA version 2; FEMA replaced
-both with version 3 in July 2026 (renamed block-group field, new `foundationType` and
-`fullRiskPremium`) and the switch is pending, see TODO.md. **Dropped 2026-05-29:** NRI, NPR buyouts, ClimateRisk (old code in `clean/archive/`
+**policies**. The NFIP policies and claims files in `raw/` are OpenFEMA version 3 (`NfipPoliciesV3.parquet`,
+`NfipClaimsV3.csv`); version 2, which FEMA has withdrawn, is in `raw/archive/`. **Dropped 2026-05-29:** NRI, NPR buyouts, ClimateRisk (old code in `clean/archive/`
 and `build/archive/`).
 
 ## Merge logic & eligible universe
@@ -151,7 +161,7 @@ linked) only for property-level valuation. **Caveat: NFIP miscodes elevations.**
 (`elevatedbuildingindicator`, insurer/self-reported) behaves as a stock, not a flow — only 2,998 of
 313,156 flagged-elevated properties (~1%) show an observed transition — so elevation *events* and
 their timing cannot be trusted from NFIP alone; the permit is the elevation event since 2026-10-02, and
-the NFIP flip and ICC years ride along unused (see TODO.md).
+the NFIP flip and ICC years ride along unused (see HANDOFF.md).
 
 ## Reference: Wagner replication repo
 
@@ -166,4 +176,4 @@ differs from hers (we estimate additionality + ∆D, not adverse selection), so 
 
 ## Open issues & handoff
 
-Tracked in [TODO.md](TODO.md) — pending work and what's archived.
+Tracked in [HANDOFF.md](HANDOFF.md); dated history in [SESSION_LOG.md](SESSION_LOG.md).

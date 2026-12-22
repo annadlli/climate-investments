@@ -90,6 +90,7 @@ Source: ...
 ## 7. Workflow
 
 - `master.do` runs five `0/1` switch sections: **prepare** (run-once Python steps: Dewey import, per-state extracts, ATTOM geocoding), **clean**, **build** (incl. the Builty → ATTOM → NFIP matching), **descriptives**, **analysis**.
+- **Everything runs from `master.do`.** Any acquisition or construction step runs from `master.do` behind a `0/1` switch. Cluster execution is a thin wrapper in `slurm/` around the same script, never separate logic.
 - **`master.do` stays a table of contents.** One switch per script, named after the script's basename
   (`summary_table` runs `summary_table.do`), each with one short comment saying what it does. No dated
   notes. Options that only one call uses go inline in that call, not in a locals block up top.
@@ -106,7 +107,9 @@ Source: ...
 
 - **`CONVENTIONS.md`** (this file) — the rules. Owned by Vendela. Agents running on Vendela's machine may edit it directly on her behalf; collaborators and their agents (e.g. Anna's) propose changes to her rather than editing.
 - **`CLAUDE.md`** — the agent entry point (all agents, not just Claude): *stable* project knowledge (pipeline, layout, data sources) + pointers. **Not** a task list, **not** a place to restate conventions.
-- **`TODO.md`** — the *living* handoff: open tasks, reconciliation, status, progress notes. In-flight items go here — not in `CLAUDE.md`.
+- **`HANDOFF.md`** — where the project stands and what is open. Rewritten in place: replace what is stale, don't append, no dated history. In-flight items go here — not in `CLAUDE.md`.
+- **`SESSION_LOG.md`** — dated history, one entry per work session, newest at the top; format in its preamble. Add an entry at the end of every session; never edit an earlier one.
+- **`TODO.md`** — Vendela's to-do entries. An item is recorded only when she raises it; an agent can help write one but never adds, rewords or removes one unasked. An item is deleted once done or dropped, with what was done recorded in `SESSION_LOG.md`.
 - **`README.md`** — human-facing overview.
 
 ## 9. Comments — what and why, never when
@@ -121,4 +124,4 @@ Source: ...
 - Remove unused locals and dead code rather than commenting them out. (The commented-out sub-steps
   under `merge_datasets` in `master.do` are the deliberate exception: they document what the driver
   runs.)
-- `TODO.md` is the one place dates belong — it is a log, not code.
+- `SESSION_LOG.md` is the one place dates belong — it is a log, not code.

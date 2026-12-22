@@ -1,15 +1,89 @@
-# TODO — climate-investments
+# Session log
 
-_Rewritten 2026-09-02, updated 2026-09-03, 2026-09-07, 2026-09-10 (Anna), 2026-09-15 (Vendela), 2026-12-09 (Vendela, current to-dos section only) and 2026-12-14 (Vendela, build status, chaining and the version 3 NFIP files) against the live `master.do`. Pre-September history (torch_work cleanup,
-build/ consolidation, NFIP/FMA/CPI build notes) is in git: `git show 10dffe3:code/TODO.md`.
-Follow `CONVENTIONS.md` as you work._
+Dated history of the project, newest session at the top. One entry per work session, by whoever ran it, with an agent or not. Git holds the exact diffs; this log records what the session set out to do, what it decided and found, and what it left open. For where things stand now, read `HANDOFF.md`.
 
-## Standing rule: everything runs from `master.do`
+## Routine
 
-Any acquisition or construction step must run from `master.do` behind a `0/1` switch. Cluster
-execution is a thin wrapper in `slurm/` around the same script, never separate logic.
+- Start of a session: read `HANDOFF.md`, then the top entry here.
+- End of a session: add an entry directly below this section, above the last one, headed `## YYYY-MM-DD: title (person; agent)`. Name the person who ran the session (Vendela or Anna) and the agent if one was used.
+- An entry covers, in this order and only where there is something to say: Goal, Done, Checks and results, Data files changed (Dropbox), Decisions, Left open.
+- Never edit an earlier entry. A correction goes in the new entry and names the date it corrects.
+- The entries dated before 2026-12-20 were moved here from the old `code/TODO.md` in blocks by date range, not session by session.
 
-## Current to-dos — 2026-12-14 (Vendela)
+## 2026-12-20 to 2026-12-22: Switch to FEMA's version 3 NFIP files; one pipeline that runs locally (Vendela; Claude)
+
+### Goal
+
+Move the pipeline from the OpenFEMA version 2 policies and claims files, which FEMA has withdrawn, to version 3, and refresh the multiple-loss file. Start adopting the doc setup of the nutrient_demand project: a session log, and a handoff file in place of the to-do file. Make everything after the Torch prepare one pipeline that runs from `master.do` on a laptop.
+
+### Done
+
+- Downloaded `NfipPoliciesV3.parquet` (2.5 GB, 74,778,941 records, policies through 2026-09-30), `NfipClaimsV3.csv` (1.1 GB, 2,731,064 records) and `NfipMultipleLossProperties.csv` (241,056 records, as of 2026-12-09). Record counts equal FEMA's catalogue.
+- `prepare/extract_nfip_policies.py` reads the parquet file and writes the true/false indicators as 1/0, so the per-state CSVs look as before.
+- `clean/clean_nfip_policies.do`: `censusgeoid` renamed to `censusblockgroupfips` in the main rename; Risk Rating 2.0 is `ratemethod == "RE"`; county and tract are the leading 5 and 11 digits of the block group; records whose block-group code is not 12 digits are dropped (59 in the three states).
+- `clean/clean_nfip_claims.do`: reads `NfipClaimsV3.csv`; `censusgeoid` renamed in the main rename.
+- `clean/clean_nfip_multiple_loss.do`: no change needed (same 27 fields).
+- `build/nfip_attom.py` (Anna's): a permit-link file written before the lift flag and the permit text existed is accepted, with those three columns missing. The matcher only carries them through.
+- `pyarrow` installed into the Python that `master.do` uses on Vendela's Mac (`/usr/local/bin/python3`); `build_nfip_policy_years.py` and the matcher need it.
+- Matching scripts (Anna's) take the data root and the state and work out their own paths: `build/attom_geocode.py`, `attom_nfhl.py`, `attom_permits.py`, `nfip_attom.py`. Spill files go under the system temp folder. The shell driver in `slurm/` passes every path itself and is unchanged.
+- `build/parquet_dta.py`: `--exclude` leaves columns out. With the permit text the Stata link files are 12.5 GB for the three states, without it 5 GB.
+- `prepare/geocode_addresses.py`: a line that fails under pandas 3 fixed; `requests` imported only inside the Census call, so the scripts that read the address store do not need it.
+- Pinned Python environment: `pyproject.toml`, `uv.lock`, `.python-version` at the repo root; `uv sync` builds `.venv` (ignored by git). `geopandas` and `pyogrio` also installed into `/usr/local/bin/python3`.
+- `build/complete.do` (Vendela): the three labels for variables that do not exist at that point, `hma_spend` in the format list, `stop` and the SFHA message removed, so it runs through and writes the extract. SFHA is the NFIP rated zone with no fallback to ATTOM's map zone (9 home-years).
+- `TODO.md` started: Vendela's own to-do entries, with the rule at its top; listed in `CLAUDE.md` and `CONVENTIONS.md`.
+- Docs: this log started. `code/TODO.md` is replaced by `HANDOFF.md` at the repo root (current state and open tasks only, rewritten in place); its dated sections were moved into this log unchanged, as the three entries below. `CLAUDE.md`, `CONVENTIONS.md` and `ANNA_GIT_WORKFLOW.md` moved from `code/` to the repo root (Vendela). The standing rule that everything runs from `master.do` moved from the to-do file into `CONVENTIONS.md` section 7.
+
+### Checks and results
+
+Version 3 against version 2, FL LA TX, record by record (scratch, duckdb):
+
+- No field the scripts use changed its definition. Policy counts are identical for every year through 2020, a few dozen higher per year after, and 2026 goes from 619k to 1.57M. Premium, coverage, zone, the certificate fields, floors and the cancellation and termination dates differ on a fraction of a percent of records.
+- Claims: building coverage differs on 508k of 1.33M claims. In version 3 it equals the policy file's coverage in the loss year for 94.8% of claims (77.6% in version 2), and payments above coverage fall from 4,919 to 1,170. Occupancy type is recoded on 188k older claims (11 back to 1; the scripts keep both). The construction date changed on 1.4% of claims.
+- Claims whose home (block group, construction date, start date) is in the policy file: 99.2% in version 3, 98.4% in version 2, 95.3% for version 2 claims against version 3 policies. The versions cannot be mixed.
+- `censusGeoid` is filled as often as the old block-group field in every loss year, 2005 included (224,902 of 226,259). The 75% seen in the API sample of 12-12 was the sample.
+- `originalNBDate` is one year later in version 3 for about 45,000 homes (2010 to 2011), almost all of which renewed between the two downloads; in version 3 it equals their first policy in the file. About 47,000 more homes of the same kind have not renewed yet and still carry the earlier date. With the later date 25,102 more restarted policies chain to a record that ended that day (floors equal 96.3%, replacement cost within 2% for 96.5%). Chain links in the three states: 794,989 in version 2, 816,666 in version 3. Cause of the year-early date not found.
+- Test of the edited scripts in scratch, Louisiana: 6,967,960 home-years and 1,087,605 homes (version 2: 6,813,926 and 1,085,174), one row per home-year, county filled on every row. Claims and multiple-loss scripts ran through.
+
+- Rerun on the real data, FL LA TX (all uniqueness checks passed). `clean_nfip_policies` (30 minutes): homes 3,299,156 / 1,087,605 / 1,981,548 (version 2: 3,274,651 / 1,085,174 / 1,971,464); home-years 18,068,113 / 6,967,960 / 10,334,010. Claims panel, three states: 723,013 home-years with a claim (718,602). Multiple loss: 91,916 homes (90,846). `prep_nfip_policies` and `merge_nfip_hma`: panel 35,370,083 home-years (34,583,864), 6,368,309 homes (6,331,289); 293,832 home-years with a claim (286,722), $27.84 bn paid (27.23); repetitive loss on 1.67% of home-years (1.62%).
+- Homes flagged as sharing an id with another structure (a year's payout above coverage) rise from 5,308 to 6,673. The flag compares a year's summed payments with the claim record's coverage, and version 3's coverage on old claims is the coverage at the time of the loss, which is lower than the later value version 2 carried.
+- `build_nfip_policy_years.py`: 6,368,309 homes, coverage known for 98.8%.
+- Matching step 4 run on Vendela's Mac (`run_property_matching.sh --from 4`, 16 GB, 8 threads): LA 14 s, TX 160 s, FL 126 s. Against October's link files (ids from before the chaining), FL / LA / TX: homes 3,299,156 / 1,087,605 / 1,981,548 (3,704,977 / 1,244,072 / 2,161,458); assigned an ATTOM property 91.2% / 71.6% / 94.1% (86.0 / 65.5 / 91.8); permit homes 3,281 / 4,364 / 1,541 (3,294 / 4,366 / 1,540), of them at tier 1 2,870 / 1,893 / 1,263 (2,873 / 1,908 / 1,260); median NFIP homes per tier 1 cell 13 / 7 / 16 (15 / 9 / 19). No ATTOM property assigned twice, no home twice.
+- Permit chain rerun in scratch (`clean_permits`, `keep_gained`, `geocode_permits`; 17 minutes for the screen): 13,196 of October's 13,198 FL LA TX addresses reproduced, plus the 240 hand-read lifts (FL 17, LA 203, TX 20) and the lift flag (lift = 1 on 1,162 of 5,692 retrofit addresses in FL, 4,249 of 5,514 in LA, 1,336 of 2,002 in TX). ZIP and block group fill identical to October on all but one address.
+- Permit link and assignment on the rerun permits, scratch, FL / LA / TX: ATTOM properties with a permit 4,676 / 5,261 / 1,935 (October 4,662 / 5,071 / 1,915); NFIP homes carrying a permit 3,300 / 4,525 / 1,560 (3,281 / 4,364 / 1,541 on October's link); homes whose assigned ATTOM property changes 844 / 16,108 / 1,180.
+- Flood-map overlay run on Vendela's Mac (FL about 20 minutes, LA 4.5, TX about 15): identical to the Torch files row for row in FL and LA; in TX 11 of 15,117,302 properties get a different zone X subtype, and the assignment file is unchanged.
+- The proposed `master.do` (the three matching switches calling the scripts directly, Python from `.venv`), run end to end against a scratch data root from the permit screen to the Stata link files (64 minutes): eight of the nine permit-link and assignment files byte-identical to the shell-driver route, the ninth (Texas permit link) differing only in those 11 subtypes; the Stata permit files identical as data.
+- `complete.do` on the version 3 panel with the scratch link files (3.5 minutes): 16,380,277 home-years, 2,925,664 homes, 34 variables, unique on `property_id policy_year`; 5,627 homes with a permit (FL 1,987, LA 2,604, TX 1,036), cost on 3,491. Property value missing on 18% of home-years, read from October's `attom_value.dta`.
+- Claims, FL LA TX: `buildingDamageAmount` is above zero on 1,003,336 of 1,330,575 claims and on 99.4% of those with a building payment. `drop if claim_cb <= 0` removes 323,307 claims; 47,552 of them record damage, 31,563 denied as below the deductible (in `TODO.md`).
+- `master.do` changed on 12-22 (the diff above the test), then the rest of the rerun on the real data, each step compared with its scratch run: `clean_permits` (11 minutes), `keep_gained`, `geocode_permits`, `attom_permits`, `nfip_attom`, `parquet_dta`, `attom_value`, `attom_value_dta` (12 minutes), `complete` (2.5 minutes). The permit, link and value files are identical to the scratch files (byte for byte for the parquet files, as data for the Stata files), and `analysis.dta` is identical to the scratch run (`cf _all`). `analysis.dta`: 16,380,277 home-years, 2,925,664 homes, unique on `property_id policy_year`; 5,627 homes with a permit; property value missing on 18% of home-years (FL 14%, LA 38%, TX 10%), about the same with October's value file (2,994,177 against 2,960,666 home-years), so it follows the unassigned homes, not stale values.
+
+### Data files changed (Dropbox)
+
+- 12-22: `clean/permit_elevations.dta` and `permit_elevations_zipfilled.dta` (now FL LA TX only), `clean/permit_states/permit_elevations_{fl,la,tx}.dta`, the six files in `build/nfip_attom_pipeline_v2/attom_permits/`, the three link parquets again, `build/nfip_attom_property/{fl,la,tx}_nfip_attom_property.dta`, `build/attom_value/` (three parquets and `attom_value.dta`), `analysis/analysis.dta`, `analysis/extracts/500M_subsample.dta`. The versions they replaced are in `~/climate_investments_backups/`.
+- `clean/nfip_policy_years.parquet` and `build/nfip_attom_pipeline_v2/nfip_attom_property/{fl,la,tx}_nfip_attom_property.parquet`: rebuilt on version 3. October's link parquets are in `~/climate_investments_backups/nfip_attom_link_2026-10-22/`.
+- `clean/nfip_policies_raw/{fl,la,tx}.csv`, `clean/nfip_policies_state/{fl,la,tx}.dta`, `clean/nfip_claims_panel.dta`, `clean/nfip_claims_property.dta`, `clean/nfip_multiple_loss.dta`, `clean/nfip_policies_panel.dta`, `clean/nfip_policies_property.dta`, `build/nfip_hma_panel.dta`: rebuilt on version 3.
+- `raw/`: `NfipPoliciesV3.parquet`, `NfipClaimsV3.csv` and the refreshed `NfipMultipleLossProperties.csv` added. Moved to `raw/archive/`: `FimaNfipPoliciesV2.csv`, `FimaNfipClaimsV2.csv`, `NfipMultipleLossProperties_2026-06-12.csv`.
+
+### Decisions
+
+- Keep `censusblockgroupfips` as our name for the block group (Vendela); the rename from `censusgeoid` sits in each script's main rename.
+- Where the versions differ, take version 3 (Vendela), after the checks above.
+- The old version 2 files are archived, not kept in `raw/` (Vendela).
+- Session log with the newest session at the top; the to-do file becomes a handoff that keeps only what is current (Vendela).
+- The matching is to run locally, from `master.do`, as one pipeline; the prepare steps can stay on Torch. Anna's scripts can be changed freely; Vendela's do-files only after discussion (Vendela).
+- SFHA in `complete.do` is the NFIP rated zone, with no fallback to ATTOM's map zone (Vendela).
+- A rerun whose steps were tested in scratch goes from step to step without a go-ahead each time, as long as each result checks out (Vendela, 12-22).
+
+### Left open
+
+- Home ids hold only within one download: FEMA rewrites `originalNBDate` on old records, and on about 3% of records it is later than the policy's own effective date.
+- `descriptives/scratch/nfip_policies_coverage.py` still points at `raw/FimaNfipPoliciesV2.csv`.
+- `analysis.dta` has Vendela's `complete.do` variables only; `es_elevation.do` and `claims_by_floor_height.do` read `permit_lift` and `permit_dead`, which it does not carry.
+- `README.md` is out of date; `clean_permit_coverage`, `permit_homes` and `impute_elev_cost` were not run on Vendela's Mac.
+- In `TODO.md`: adjuster-recorded damage with the below-deductible claims, fewer switches in `master.do`, a review of the Torch prepare code on a trial subset.
+
+## 2026-12-08 to 2026-12-14: the link, chaining and the to-do list before the version 3 switch (Vendela; Claude)
+
+Moved here unchanged from `code/TODO.md` on 2026-12-20, when that file became `HANDOFF.md`. The boxes are as they stood then; whatever is still open is in `HANDOFF.md`. Dates are inside the items (12-09, 12-10, 12-12, 12-14).
 
 This is the live list. Section 0 below is the change log through 10-16; its open boxes are log
 entries, not tasks. On 12-09 the entries about things that no longer exist were deleted: the Builty
@@ -376,7 +450,12 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
       premium, coverage, claims, floor height, flood zone, construction date, repetitive loss.
 - [ ] Scope: stay with elevations; the permits do not support adding other flood mitigation
       (checked 12-12 on all 110 million ATTOM permits in FL, LA and TX, keyword scan plus read
-      samples; scratch, not in the repo). Flood vents: 18,337 permits, almost all a condition
+      samples; scratch, not in the repo). The scan is of the raw file, not the elevation
+      candidates, and looks for each measure's own words in the permit type, subtype and
+      description; only demolitions and raised equipment also had to mention flood or FEMA.
+      Its limit: about 20% of permits have no description and the median one is 26 to 38
+      characters, so work filed under a generic permit (an air-conditioner replacement set on
+      a raised stand) is not seen, and neither is work that needs no permit. Flood vents: 18,337 permits, almost all a condition
       on a shed permit (under 900 retrofits). Raising equipment with flood wording: 370. Flood
       barriers: 1,751. Floodproofing: 891. Flood or FEMA demolitions: 12,632 (about 880
       buyouts, 850 in Texas). The one candidate is seawalls, bulkheads and riprap: 155,291
@@ -418,7 +497,9 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
 - [ ] Both of us: send LaTeX Workshop build files to a folder outside Dropbox, to stop the
       conflicted copies of the deck.
 
-## 0. State of the pipeline — change log, 2026-09-15 to 2026-10-16
+## 2026-09-15 to 2026-10-16: change log (Anna and Vendela; Claude)
+
+Moved here unchanged from `code/TODO.md` on 2026-12-20, when that file became `HANDOFF.md`. The boxes are as they stood then; whatever is still open is in `HANDOFF.md`. This was its section 0; each item carries its date. The open boxes were log entries, not tasks.
 
 - [ ] Claude change 10-12 (Anna: "align the NFHL zones to what is reported in NFIP"): the matcher's
       zone keys (`nfip_attom.py`: `zone()`, `ZONE_SQL`, `risk()`) now agree code for code on both
@@ -949,7 +1030,11 @@ about 66% of the time in FL, 31% in TX and 12% in LA.
       (level), not the zone effects or the estimator. Outputs `output/tables/es_claims_spec_bridge.xlsx`,
       `output/figures/es_claims_spec_bridge.{png,gph}`.
 
-## 1. Canonical path — settled 2026-09-03
+## 2026-09-03 to 2026-10-09: settled path, Builty screen, analysis-facing construction, descriptives (Anna and Vendela; Claude)
+
+Moved here unchanged from `code/TODO.md` on 2026-12-20, when that file became `HANDOFF.md`. The boxes are as they stood then; whatever is still open is in `HANDOFF.md`. These were its sections 1 to 4. History before September 2026 is in git: `git show 10dffe3:code/TODO.md`.
+
+### 1. Canonical path — settled 2026-09-03
 
 One route: `merge_nfip_fma.do` (was `compile.do`) → `complete.do` (absorbed `final_data.do`, now in
 `build/archive/`). `compile2.do` and the cell-level alternative are gone. Match diagnostics from the
@@ -957,7 +1042,7 @@ first full run: 86.5% of properties get an ATTOM property (LA 61%, FL/PA/SC ~86%
 31% of assignments are tier 1, 30% are tiers 11–15 (no flood zone), tier 15 alone supplies 19% of
 elevated matches. The pairing is arbitrary within a cell, so the analysis is cell-grain in substance.
 
-## 2. Builty screen — validated 2026-09-03, deferred
+### 2. Builty screen — validated 2026-09-03, deferred
 
 Read-through of killed candidates in FL/TX/LA (`clean_builty.do`; harness and the 21,606-row
 killed-but-likely file were in the session scratchpad, rebuild from `clean/builty_raw/{st}.csv`):
@@ -1081,7 +1166,7 @@ killed-but-likely file were in the session scratchpad, rebuild from `clean/built
       ATTOM single-family homes for the 20 states with a property panel
       (`output/tables/elevated_attom_all_states.xlsx`); LA 3.7, FL 1.2, DE 0.8, NY 0.8, TX 0.3.
 
-## 3. Analysis-facing construction
+### 3. Analysis-facing construction
 
 - [x] NFIP in two grains — done 2026-09-03: `prep_nfip_policies.do` writes the property × policy-year
       panel (50.4M policy-years, property-year duplicates dropped in the cleaner) and a first-policy-year
@@ -1210,7 +1295,7 @@ killed-but-likely file were in the session scratchpad, rebuild from `clean/built
       FL $135k (2002) to $284k (2023). Still open: what the 23% (LA) of property-years logged as exactly
       zero mean, and the LA parish-level valuation issue in section 0.
 
-## 4. Descriptives — empirical facts (Claude change 09-15)
+### 4. Descriptives — empirical facts (Claude change 09-15)
 
 - [x] Claude change 09-17: `analysis/es_elevation.do` (Vendela's slide note: a defensible event study
       in the analysis folder). Switch `es_elevation` in `master.do`, off by default. Writes
@@ -1258,4 +1343,3 @@ killed-but-likely file were in the session scratchpad, rebuild from `clean/built
       empirical_facts_from_workbook}.do` -> `descriptives/scratch/archive/` (the Builty Coverage frame and
       the `figure_1`-`figure_5` set are not in the 09-22 deck). `create_builty_elevation_wordcloud.py`
       stays for the appendix word cloud.
-
