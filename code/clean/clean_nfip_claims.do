@@ -1,10 +1,10 @@
 /******************************************************************************
 Authors: Vendela Norman
-Date: 2026-12-09
+Date: 2026-12-20
 
 Description: Cleans the FEMA NFIP redacted claims data. 
 
-Source: fema.gov/openfema-data-page/fima-nfip-redacted-claims-v2
+Source: fema.gov/openfema-data-page/nfip-redacted-claims-v3
 
 ******************************************************************************/
 
@@ -15,7 +15,7 @@ args data
 * -----------------------------------------------------------------------------
 
 * Import data
-import delimited using "`data'/raw/FIMaNFIPClaimsV2.csv", clear varnames(1) stringcols(_all)
+import delimited using "`data'/raw/NfipClaimsV3.csv", clear varnames(1) stringcols(_all)
 
 * Impose sample restrictions, following NFIP policies data cleaning
 // i) Restrict to single-family homes
@@ -27,14 +27,14 @@ gen construction_year = real(substr(originalconstructiondate, 1, 4))
 replace construction_year = . if !inrange(construction_year, 1700, 2027)
 drop if mi(construction_year)
 // iii) Drop homes w/ missing merge variables
-drop if mi(censusblockgroupfips) | mi(originalnbdate) 
+drop if mi(censusgeoid) | mi(originalnbdate) 
 
  * Create approximate property id
 // Note: This helps identify unique properties (but cannot be used for merging with NFIP policies)
-egen property_id = group(originalconstructiondate censusblockgroupfips originalnbdate)
+egen property_id = group(originalconstructiondate censusgeoid originalnbdate)
 
 * Keep relevant variables 
-keep property_id originalconstructiondate censusblockgroupfips originalnbdate state reportedzipcode ///
+keep property_id originalconstructiondate censusgeoid originalnbdate state reportedzipcode ///
      dateofloss yearofloss amountpaidonbuildingclaim amountpaidoncontentsclaim buildingpropertyvalue ///
      ratedfloodzone numberoffloors totalbuildinginsurancecoverage totalcontentsinsurancecoverage ///
      buildingdamageamount buildingdeductiblecode netbuildingpaymentamount netcontentspaymentamount ///
@@ -43,9 +43,9 @@ keep property_id originalconstructiondate censusblockgroupfips originalnbdate st
  * Rename
 ren (reportedzipcode yearofloss netbuildingpaymentamount netcontentspaymentamount ///
      totalbuildinginsurancecoverage totalcontentsinsurancecoverage buildingpropertyvalue ///
-     ratedfloodzone neticcpaymentamount) /// 
+     ratedfloodzone neticcpaymentamount censusgeoid) /// 
     (zipcode year_loss claim_building claim_contents coverage_building coverage_contents ///
-     property_val_nfip flood_zone claim_icc)
+     property_val_nfip flood_zone claim_icc censusblockgroupfips)
 
 * Destring 
 ds state zipcode censusblockgroupfips dateofloss originalconstructiondate originalnbdate ///

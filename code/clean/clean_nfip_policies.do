@@ -1,11 +1,11 @@
 /******************************************************************************
 Authors: Vendela Norman
-Date: 2026-12-10
+Date: 2026-12-20
 
 Description: Cleans the FEMA NFIP redacted policies data, restricting to 
     single-family residential policies.
 
-Source: fema.gov/openfema-data-page/fima-nfip-redacted-policies-v2
+Source: fema.gov/openfema-data-page/nfip-redacted-policies-v3
 
 TODO: Clean censustract countycode censusblockgroupfips
 ******************************************************************************/
@@ -40,10 +40,11 @@ foreach st of local states {
     ren (propertystate reportedzipcode elevatedbuildingindicator primaryresidenceindicator ///
         postfirmconstructionindicator ratedfloodzone totalinsurancepremiumofthepolicy ///
         policycost totalbuildinginsurancecoverage totalcontentsinsurancecoverage ///
-        elevationdifference lowestfloorelevation basefloodelevation numberoffloorsininsuredbuilding) ///
+        elevationdifference lowestfloorelevation basefloodelevation numberoffloorsininsuredbuilding ///
+        censusgeoid) ///
         (state zipcode elevated primary_residence post_firm flood_zone premium ///
         policy_cost coverage_building coverage_contents elevation_difference ///
-        lowest_floor_elevation bfe n_floors)
+        lowest_floor_elevation bfe n_floors censusblockgroupfips)
 
     * Create additional variables
     // i) Policy year 
@@ -56,7 +57,10 @@ foreach st of local states {
     // iv) SFHA (Special Flood Hazard Area )
     gen sfha = inlist(substr(flood_zone, 1, 1), "A", "V") if !mi(flood_zone) 
     // v) Risk Rating 2.0 
-    gen risk_rating_2 = ratemethod == "RatingEngine"
+    gen risk_rating_2 = ratemethod == "RE"
+    // vi) County and census tract (leading digits of the block group)
+    gen countycode = substr(censusblockgroupfips, 1, 5)
+    gen censustract = substr(censusblockgroupfips, 1, 11)
 
     * Convert merge variables to date format
     foreach v of varlist originalnbdate originalconstructiondate {
@@ -71,7 +75,7 @@ foreach st of local states {
         coverage_contents elevation_difference lowest_floor_elevation bfe n_floors, replace
 
     * Drop if property cannot be identified 
-    drop if mi(censusblockgroupfips) | mi(originalconstructiondate) | mi(originalnbdate)
+    drop if strlen(censusblockgroupfips) != 12 | mi(originalconstructiondate) | mi(originalnbdate)
     drop if !inrange(construction_year, 1700, 2027)
 
     * Chain records into homes
