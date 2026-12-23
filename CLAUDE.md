@@ -71,7 +71,7 @@ build/attom_nfhl.py               -> build/nfip_attom_pipeline_v2/nfhl_matches/{
 build/attom_permits.py            -> build/nfip_attom_pipeline_v2/attom_permits/{st}_attom_permits.parquet  (elevation permits linked to ATTOM properties)
 build/nfip_attom.py               -> build/nfip_attom_pipeline_v2/nfip_attom_property/{st}_nfip_attom_property.parquet  (one ATTOM property per NFIP home, by tiered cells)
 build/parquet_dta.py              -> build/nfip_attom_property/{st}_nfip_attom_property.dta  (Stata copy, without the permit text)
-build/attom_value.py              -> build/attom_value/{st}_attom_value.parquet  (property x tax year market value, 2023 $; parquet_dta -> .dta for matched properties)
+build/attom_value.py              -> build/attom_value/{st}_attom_value.parquet  (market value, 2023 $, for the ATTOM properties in the link parquets, every year 2000-2026; parquet_dta -> attom_value.dta)
 build/permit_homes.py             -> build/permit_homes.dta               (one row per elevation-permit address with its matched ATTOM property and house characteristics; switch off)
 build/impute_elev_cost.do         -> build/elev_cost.dta                  (permit job values cleaned, missing elevation costs imputed from year, location and living area; switch off, not yet read by complete.do)
 build/complete.do                 -> analysis/analysis.dta                 (property-year analysis set: panel + ATTOM property / permit links + ATTOM value + permit-based elevation (elev_attom, elev_attom_ever, elev_year, elev_cost) + NFIP flag elev_nfip and certificate fields bfe, elev_difference, lowest_floor_elev)

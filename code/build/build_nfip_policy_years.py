@@ -1,6 +1,6 @@
 """
 Authors: Anna Li
-Date: 2026-11-09
+Date: 2026-12-22
 
 Per-property policy span and typical building coverage from the NFIP policy panel, the sidecar
 nfip_attom.py reads beside clean/nfip_policies_property.dta to rank homes inside a match cell.
@@ -18,14 +18,13 @@ import pandas as pd
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data", required=True, help="Dropbox data root")
-    p.add_argument("--out", default=None, help="default {data}/clean/nfip_policy_years.parquet")
     return p.parse_args()
 
 
 def main() -> None:
     args = parse_args()
     data = Path(args.data)
-    out = Path(args.out) if args.out else data / "clean" / "nfip_policy_years.parquet"
+    out = data / "clean" / "nfip_policy_years.parquet"
 
     # 11-09: the panel is read in chunks on four columns; coverage is in 2023 $ already
     columns = ["state", "property_id_state", "policy_year", "coverage_building"]

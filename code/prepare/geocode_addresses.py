@@ -139,12 +139,6 @@ def load_store(path: Path) -> pd.DataFrame:
     return pd.read_parquet(path) if path.exists() else empty_store()
 
 
-def load_stores(data: Path) -> pd.DataFrame:
-    # every state's store at once, for a reader whose file mixes states
-    return pd.concat([pd.read_parquet(p) for p in sorted(store_dir(data).glob("*_addresses.parquet"))],
-                     ignore_index=True)
-
-
 def write_store(store: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     store[STORE_COLS].sort_values("key").to_parquet(path, index=False)

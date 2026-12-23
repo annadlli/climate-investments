@@ -1,6 +1,6 @@
 """
 Authors: Anna Li
-Date: 2026-10-02
+Date: 2026-12-22
 
 Description: Fills missing permit ZIP codes using the existing ZIP, address text,
     same-address matches and the Census batch geocoder, and sends every permit
@@ -16,22 +16,18 @@ import re
 import sys
 from pathlib import Path
 
+import duckdb
 import pandas as pd
 
 #  10-20: address preparation and the store live in prepare/ (flat folder on the cluster)
 sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "prepare"), str(Path(__file__).resolve().parent)]
-from geocode_addresses import clean_text, load_stores, prepare_addresses  # noqa: E402
+from geocode_addresses import clean_text, prepare_addresses, store_dir  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
     #  point it at the cleaned permit file 
     parser = argparse.ArgumentParser(description="Fill permit ZIP codes with the Census geocoder.")
     parser.add_argument("--data", required=True, help="Project data root.")
-    parser.add_argument("--input", default=None)
-    parser.add_argument("--output", default=None)
-    #  10-20: --store-data replaces the Census request options
-    parser.add_argument("--store-data", default=None,
-                        help="Data root whose build/census_geocode/{st}_addresses.parquet stores to read (default: --data).")
     return parser.parse_args()
 
 
@@ -54,9 +50,8 @@ def main() -> None:
     # save the cleaned output.
     args = parse_args()
     data = Path(args.data)
-    input_path = Path(args.input) if args.input else data / "clean" / "permit_elevations.dta"
-    output_path = (Path(args.output) if args.output else
-                   data / "clean" / "permit_elevations_zipfilled.dta")
+    input_path = data / "clean" / "permit_elevations.dta"
+    output_path = data / "clean" / "permit_elevations_zipfilled.dta"
     work = data / "build" / "permit_zip_geocode"
     work.mkdir(parents=True, exist_ok=True)
 
@@ -64,17 +59,14 @@ def main() -> None:
     with pd.io.stata.StataReader(input_path) as reader:
         labels = reader.variable_labels()   # pandas drops these on write unless passed back
 
-    # If the cleaned file does not already have a stable ID, build one from the
-    # address keys so later review files stay reproducible.
-    if "permit_id" not in frame.columns:
-        county = clean_text(frame["county"]) if "county" in frame.columns else ""
-        property_key = (clean_text(frame["state"]).str.lower() + "|" + county.str.lower()
-                        + "|" + clean_text(frame["street_address"]).str.lower())
-        base_id = property_key.map(
-            lambda value: "property_" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
-        )
-        occurrence = frame.groupby(base_id, sort=False).cumcount()
-        frame["permit_id"] = base_id + occurrence.map(lambda value: f"_{value + 1:02d}")
+    # A stable ID built from the address keys, so later review files stay reproducible.
+    property_key = (clean_text(frame["state"]).str.lower() + "|" + clean_text(frame["county"]).str.lower()
+                    + "|" + clean_text(frame["street_address"]).str.lower())
+    base_id = property_key.map(
+        lambda value: "property_" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
+    )
+    occurrence = frame.groupby(base_id, sort=False).cumcount()
+    frame["permit_id"] = base_id + occurrence.map(lambda value: f"_{value + 1:02d}")
 
     # Start by normalizing the raw address and ZIP fields so the easy fill rules are
     # consistent across the whole frame.
@@ -109,7 +101,13 @@ def main() -> None:
     # 10-20: looked up in the address-keyed cache (same key as the candidate
     prepared = prepare_addresses(frame["street_address"], frame["locality"], frame["state"])
     frame["census_key"] = prepared["key"].where(prepared["street"].ne(""), "")
-    cache = load_stores(Path(args.store_data) if args.store_data else data)
+    # Only the permits' own rows are read from the stores, which hold every ATTOM address
+    keys = frame.loc[frame["census_key"].ne(""), ["census_key"]].drop_duplicates()
+    stores = store_dir(data) / "*_addresses.parquet"
+    cache = duckdb.sql(f"""
+        SELECT key, match, match_type, zipcode_census, blockgroup_census, longitude_census, latitude_census
+        FROM read_parquet('{stores}') WHERE key IN (SELECT census_key FROM keys) ORDER BY key
+    """).df()
     results = cache[["key", "match", "match_type", "zipcode_census", "blockgroup_census",
                      "longitude_census", "latitude_census"]].rename(
         columns={"key": "census_key", "match": "zipcode_census_match",

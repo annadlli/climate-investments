@@ -1,27 +1,23 @@
 """
 Authors: Anna Li
-Date: 2026-08-19
+Date: 2026-12-22
 
-Convert a finalized state NFIP--ATTOM property-link parquet to Stata format.
+Stata copy of a parquet file, or of several read as one (a path with *):
 
-This is the conversion step used before compile_nfip_property_attom.do:
+    python parquet_dta.py --input fl_nfip_attom_property.parquet --output fl_nfip_attom_property.dta
 
-    python code/build/finalize_nfip_attom_property.py \
-        --input /path/to/vt.parquet \
-        --output data/build/vt.dta
-
-Use --columns for large ATTOM files so the resulting .dta stays manageable.
+--exclude leaves columns out, such as long text that Stata would store at full width on every row.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
-from pathlib import Path
 
 import duckdb
 import numpy as np
 import pandas as pd
+import pyreadstat
 
 
 def quote_sql(value: str) -> str:
@@ -38,42 +34,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Convert parquet to Stata .dta.")
     p.add_argument("--input", required=True, help="Input parquet path.")
     p.add_argument("--output", required=True, help="Output .dta path.")
-    p.add_argument(
-        "--columns",
-        nargs="*",
-        help="Optional column list to keep. Defaults to all columns.",
-    )
-    p.add_argument(
-        "--exclude",
-        nargs="*",
-        help="Optional columns to leave out, such as long text that Stata would store at full width on every row.",
-    )
-    p.add_argument(
-        "--where",
-        default=None,
-        help="Optional SQL WHERE condition, written using parquet column names.",
-    )
-    p.add_argument(
-        "--limit",
-        type=int,
-        default=None,
-        help="Optional row limit for a smaller diagnostic extract.",
-    )
-    p.add_argument(
-        "--writer",
-        choices=["pyreadstat", "pandas"],
-        default="pyreadstat",
-        help="DTA writer backend. pyreadstat is usually faster for wide files.",
-    )
-    p.add_argument(
-        "--chunk-rows",
-        type=int,
-        default=None,
-        help=(
-            "Write multiple .dta files with this many rows each. "
-            "Output path becomes *_part001.dta, *_part002.dta, etc."
-        ),
-    )
+    p.add_argument("--exclude", nargs="*", default=[], help="Columns to leave out.")
     return p.parse_args()
 
 
@@ -109,25 +70,6 @@ def stata_safe_numerics(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def write_dta(df: pd.DataFrame, out_path: Path, writer: str) -> None:
-    # fix dtypes and names before handing the frame to a DTA writer
-    df = stata_safe_strings(df)
-    df = stata_safe_numerics(df)
-
-    rename_map = stata_safe_names(list(df.columns))
-    changed = {k: v for k, v in rename_map.items() if k != v}
-    if changed:
-        print(f"Renaming {len(changed):,} columns to satisfy Stata variable-name limits")
-    df = df.rename(columns=rename_map)
-
-    if writer == "pyreadstat":
-        import pyreadstat
-
-        pyreadstat.write_dta(df, str(out_path), version=15)
-    else:
-        df.to_stata(out_path, write_index=False, version=118)
-
-
 def stata_safe_names(columns: list[str]) -> dict[str, str]:
     """Return Stata-safe variable names, preserving as much ATTOM naming as possible."""
     # Stata caps variable names at 32 characters and allows only [A-Za-z0-9_],
@@ -161,51 +103,20 @@ def stata_safe_names(columns: list[str]) -> dict[str, str]:
 
 def main() -> None:
     args = parse_args()
-    in_path = Path(args.input).expanduser()
-    out_path = Path(args.output).expanduser()
-
+    source = f"read_parquet({quote_sql(args.input)})"
     con = duckdb.connect()
-    columns = args.columns or [r[0] for r in con.execute(
-        f"DESCRIBE SELECT * FROM read_parquet({quote_sql(str(in_path))})").fetchall()]
-    select_sql = ", ".join(quote_ident(c) for c in columns if c not in (args.exclude or []))
+    columns = [r[0] for r in con.execute(f"DESCRIBE SELECT * FROM {source}").fetchall()]
+    select_sql = ", ".join(quote_ident(c) for c in columns if c not in args.exclude)
 
-    print(f"Reading parquet: {in_path}")
-    print(f"Writing dta:     {out_path}")
+    print(f"Reading parquet: {args.input}")
+    df = con.execute(f"SELECT {select_sql} FROM {source}").df()
+    print(f"Loaded {len(df):,} rows and {len(df.columns):,} columns")
 
-    base_from = f"FROM read_parquet({quote_sql(str(in_path))})"
-    where_sql = f" WHERE {args.where}" if args.where else ""
-
-    # Chunked mode exists for files too wide or too long to hold in memory as a
-    # single frame; each part is a standalone .dta to be appended in Stata.
-    if args.chunk_rows:
-        total = con.execute(f"SELECT count(*) {base_from}{where_sql}").fetchone()[0]
-        if args.limit:
-            total = min(total, args.limit)
-        print(f"Writing {total:,} rows in chunks of {args.chunk_rows:,}")
-
-        n_parts = (total + args.chunk_rows - 1) // args.chunk_rows
-        for part in range(n_parts):
-            offset = part * args.chunk_rows
-            limit = min(args.chunk_rows, total - offset)
-            part_path = out_path.with_name(
-                f"{out_path.stem}_part{part + 1:03d}{out_path.suffix}"
-            )
-            sql = (
-                f"SELECT {select_sql} {base_from}{where_sql} "
-                f"LIMIT {limit} OFFSET {offset}"
-            )
-            print(f"Part {part + 1:03d}/{n_parts:03d}: rows {offset + 1:,}-{offset + limit:,}")
-            df = con.execute(sql).df()
-            write_dta(df, part_path, args.writer)
-    else:
-        sql = f"SELECT {select_sql} {base_from}{where_sql}"
-        if args.limit:
-            sql += f" LIMIT {args.limit}"
-        df = con.execute(sql).df()
-        print(f"Loaded {len(df):,} rows and {len(df.columns):,} columns")
-        write_dta(df, out_path, args.writer)
-
-    print("Done.")
+    # fix dtypes and names before handing the frame to the DTA writer
+    df = stata_safe_numerics(stata_safe_strings(df))
+    df = df.rename(columns=stata_safe_names(list(df.columns)))
+    pyreadstat.write_dta(df, args.output, version=15)
+    print(f"Wrote dta:       {args.output}")
 
 
 if __name__ == "__main__":

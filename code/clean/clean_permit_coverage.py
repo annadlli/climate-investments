@@ -1,11 +1,11 @@
 """
 Authors: Vendela Norman and Anna Li
-Date: 2026-10-02
+Date: 2026-12-22
 
 Description: ATTOM permit coverage from the raw permits parquet: all-permit counts by
     county x year, ZIP x year and site-address city x year. The county file carries
     two flags: permit_covered (any permit in the county-year) and permit_covered_strict
-    (at least --floor permits per 100 ATTOM single-family homes).
+    (at least STRICT_FLOOR permits per 100 ATTOM single-family homes).
 Source: raw/attom_permits/attom_permits_*.parquet (prepare/import_attom_permits.py)
 
 Notes: The permit year is the issue date (EFFECTIVEDATE); 1900-01-01 and 1970-01-01 are
@@ -25,6 +25,7 @@ import duckdb
 import pandas as pd
 
 MIN_PERMITS = 1   # county-year permit floor to count as covered (loose: any permit at all)
+STRICT_FLOOR = 1.0   # permits per 100 ATTOM single-family homes for permit_covered_strict
 YEAR_MIN, YEAR_MAX = 1990, 2026
 SF_USE_CODES = ("376", "380", "382", "383", "385", "386")   # the single-family use codes the matcher uses
 PLACEHOLDER_DATES = "(DATE '1900-01-01', DATE '1970-01-01')"
@@ -43,14 +44,12 @@ def main():
     p = argparse.ArgumentParser(description="ATTOM permit coverage by county-year, ZIP-year and city-year.")
     p.add_argument("--data", required=True, help="Data root with raw/ and clean/ (from master.do).")
     p.add_argument("--states", required=True, help="2-letter abbreviations (passed from master.do's `states`), or ALL.")
-    p.add_argument("--raw", default=None, help="Permits parquet or glob (default: raw/attom_permits/attom_permits_*.parquet).")
-    p.add_argument("--floor", type=float, default=1.0, help="Permits per 100 homes for permit_covered_strict.")
     p.add_argument("--memory", default="6GB")
     args = p.parse_args()
 
     states = [s.strip().upper() for s in args.states.replace(",", " ").split() if s.strip()]
     data = Path(args.data)
-    src = Path(args.raw) if args.raw else data / "raw" / "attom_permits" / "attom_permits_*.parquet"
+    src = data / "raw" / "attom_permits" / "attom_permits_*.parquet"
     if states == ["ALL"]:
         states = list(STATE_FIPS)
     inlist = ", ".join(f"'{s}'" for s in states)
@@ -103,7 +102,7 @@ def main():
                                                      "attom_n_sf": pd.Series(dtype=float)})], ignore_index=True)
     county = county.merge(attom, on=["state", "countycode"], how="left")
     county["permit_per_100"] = 100 * county["permit_n_permits"] / county["attom_n_sf"]
-    county["permit_covered_strict"] = (county["permit_per_100"] >= args.floor).astype(float)
+    county["permit_covered_strict"] = (county["permit_per_100"] >= STRICT_FLOOR).astype(float)
     county.loc[county["attom_n_sf"].isna(), "permit_covered_strict"] = float("nan")
 
     zipc = con.execute("""
@@ -147,7 +146,7 @@ def main():
         "permit_share_peak": "Permits as a share of the county's peak year",
         "attom_n_sf": "ATTOM single-family homes in county",
         "permit_per_100": "ATTOM permits per 100 ATTOM single-family homes",
-        "permit_covered_strict": f"County-year has >= {args.floor:g} ATTOM permits per 100 homes",
+        "permit_covered_strict": f"County-year has >= {STRICT_FLOOR:g} ATTOM permits per 100 homes",
         "locality": "Site address city (ATTOM PropertyAddressCity)",
         "year_first": "First year the city reports permits",
         "year_last": "Last year the city reports permits",

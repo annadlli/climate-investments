@@ -1,16 +1,16 @@
 """
 Authors: Anna Li and Vendela Norman
-Date: 2026-09-15
+Date: 2026-12-22
 
 ATTOM market value in 2023 dollars for every NFIP-matched ATTOM property and
-every year from --year-min to --year-max, for the merge onto the NFIP panel in
+every year from YEAR_MIN to YEAR_MAX, for the merge onto the NFIP panel in
 complete.do. value_own is the property's value in that tax year; value carries
 the most recent earlier value into years without one, else the earliest later
 one, and value_year says which year it came from.
 
 Values <= 0 are missing (ATTOM logs 0 where it holds no value), as are values
-below --min-value (placeholder assessments of a few hundred dollars) and above
---max-value.
+below MIN_VALUE (placeholder assessments of a few hundred dollars) and above
+MAX_VALUE.
 """
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ from pathlib import Path
 
 import duckdb
 import pandas as pd
+
+YEAR_MIN, YEAR_MAX = 2000, 2026
+MIN_VALUE, MAX_VALUE = 1e4, 1e8   # nominal $
 
 
 def q(value: object) -> str:
@@ -33,28 +36,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--data", required=True, help="Data root (from master.do).")
     p.add_argument("--states", required=True,
                    help="2-letter abbreviations, space- or comma-separated (master.do's `states`).")
-    p.add_argument("--measure", default="market_value_total",
-                   choices=["market_value_total", "assessed_value_total",
-                            "market_value_improvements", "assessed_value_improvements"])
-    p.add_argument("--year-min", type=int, default=2000)
-    p.add_argument("--year-max", type=int, default=2026)
-    p.add_argument("--min-value", type=float, default=1e4,
-                   help="Values below this (nominal $) are set to missing.")
-    p.add_argument("--max-value", type=float, default=1e8,
-                   help="Values above this (nominal $) are set to missing.")
-    p.add_argument("--geocoded-dir", default=None,
-                   help="Folder of {st}_attom_geocoded.parquet (default: build/nfip_attom_pipeline_v2/geocoded)")
-    p.add_argument("--links-dir", default=None,
-                   help="Folder of {st}_nfip_attom_property.dta, the link files complete.do reads (default: build/nfip_attom_property)")
-    p.add_argument("--out-dir", default=None, help="Default: build/attom_value")
-    p.add_argument("--memory", default="16GB")
-    p.add_argument("--threads", type=int, default=4)
     return p.parse_args()
 
 
-def build_state(con: duckdb.DuckDBPyConnection, state: str, source: Path, links: Path,
-                out_dir: Path, measure: str, year_min: int, year_max: int, min_value: float,
-                max_value: float) -> None:
+def build_state(con: duckdb.DuckDBPyConnection, state: str, source: Path, links: Path, out_dir: Path) -> None:
     """Deflate one state's values and fill every year for the NFIP-matched properties."""
     con.execute("DROP TABLE IF EXISTS long")
     con.execute(f"""
@@ -62,15 +47,15 @@ def build_state(con: duckdb.DuckDBPyConnection, state: str, source: Path, links:
         WITH source AS (
             SELECT cast(attomid AS varchar) AS attomid,
                    cast(year AS integer) AS year,
-                   cast({measure} AS double) AS nominal
+                   cast(market_value_total AS double) AS nominal
             FROM read_parquet({q(source)})
         )
         SELECT attomid, year, nominal,
-               CASE WHEN nominal >= {min_value} AND nominal <= {max_value}
+               CASE WHEN nominal >= {MIN_VALUE} AND nominal <= {MAX_VALUE}
                     THEN nominal / c.cpi END AS value
         FROM source
         LEFT JOIN cpi c USING (year)
-        WHERE year BETWEEN {year_min} AND {year_max}
+        WHERE year BETWEEN {YEAR_MIN} AND {YEAR_MAX}
           AND attomid IS NOT NULL
     """)
 
@@ -87,7 +72,7 @@ def build_state(con: duckdb.DuckDBPyConnection, state: str, source: Path, links:
                quantile_cont(value, 0.99) p99_real,
                max(value) max_real
         FROM long
-    """, [min_value, max_value]).df()
+    """, [MIN_VALUE, MAX_VALUE]).df()
     by_year = con.execute("""
         SELECT year, count(*) property_years, sum((value IS NOT NULL)::int) with_value,
                quantile_cont(value, 0.5) p50_real
@@ -95,20 +80,17 @@ def build_state(con: duckdb.DuckDBPyConnection, state: str, source: Path, links:
     """).df()
 
     # Matched properties x every year; carry the most recent value forward, else the earliest back
-    ids = pd.read_stata(links, columns=["assigned_attomid"]).rename(columns={"assigned_attomid": "attomid"})
-    ids = ids[ids["attomid"] != ""].drop_duplicates()
-    con.register("ids", ids)
     con.execute("DROP TABLE IF EXISTS filled")
     con.execute(f"""
         CREATE TABLE filled AS
         WITH obs AS (
             SELECT attomid, year, value FROM long
-            WHERE value IS NOT NULL AND attomid IN (SELECT attomid FROM ids)
+            WHERE value IS NOT NULL AND attomid IN (SELECT assigned_attomid FROM read_parquet({q(links)}))
         ),
         grid AS (
             SELECT i.attomid, t.year
             FROM (SELECT DISTINCT attomid FROM obs) i
-            CROSS JOIN (SELECT unnest(range({year_min}, {year_max + 1})) AS year) t
+            CROSS JOIN (SELECT unnest(range({YEAR_MIN}, {YEAR_MAX + 1})) AS year) t
         ),
         joined AS (
             SELECT g.attomid, g.year, o.value AS own_value,
@@ -132,7 +114,7 @@ def build_state(con: duckdb.DuckDBPyConnection, state: str, source: Path, links:
                quantile_cont(abs(year - value_year), 0.5), max(abs(year - value_year))
         FROM filled
     """).fetchone()
-    print(f"{state}: {n[1]:,} matched properties x {year_max - year_min + 1} years = {n[0]:,} rows; "
+    print(f"{state}: {n[1]:,} matched properties x {YEAR_MAX - YEAR_MIN + 1} years = {n[0]:,} rows; "
           f"{n[2]:,} own-year values, carried distance median {n[3]:.0f} max {n[4]}; saved {parquet_out.name}")
     print(diag.to_string(index=False))
     print(by_year.to_string(index=False))
@@ -142,13 +124,10 @@ def main() -> None:
     args = parse_args()
     data = Path(args.data)
     states = [s.strip().upper() for s in args.states.replace(",", " ").split() if s.strip()]
-    geocoded_dir = Path(args.geocoded_dir) if args.geocoded_dir else data / "build" / "nfip_attom_pipeline_v2" / "geocoded"
-    links_dir = Path(args.links_dir) if args.links_dir else data / "build" / "nfip_attom_property"
-    out_dir = Path(args.out_dir) if args.out_dir else data / "build" / "attom_value"
+    match = data / "build" / "nfip_attom_pipeline_v2"
 
     con = duckdb.connect()
-    con.execute(f"SET memory_limit={q(args.memory)}")
-    con.execute(f"SET threads={args.threads}")
+    con.execute("SET memory_limit='16GB'")
     con.execute(f"SET temp_directory={q(Path(tempfile.gettempdir()) / 'attom_value')}")
     con.execute("SET preserve_insertion_order=false")
 
@@ -159,9 +138,9 @@ def main() -> None:
     con.execute("CREATE TABLE cpi AS SELECT cast(year AS integer) AS year, cast(cpi AS double) AS cpi FROM cpi_frame")
 
     for state in states:
-        build_state(con, state, geocoded_dir / f"{state.lower()}_attom_geocoded.parquet",
-                    links_dir / f"{state.lower()}_nfip_attom_property.dta", out_dir,
-                    args.measure, args.year_min, args.year_max, args.min_value, args.max_value)
+        st = state.lower()
+        build_state(con, state, match / "geocoded" / f"{st}_attom_geocoded.parquet",
+                    match / "nfip_attom_property" / f"{st}_nfip_attom_property.parquet", data / "build" / "attom_value")
     con.close()
 
 

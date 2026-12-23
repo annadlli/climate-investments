@@ -1,7 +1,7 @@
 """
 Authors: Anna Li
 Original Date: 2026-08-14
-Revised Date: 2026-09-21
+Revised Date: 2026-12-22
 
 Pairs each NFIP-insured property with one ATTOM property, so the insurance
 records pick up a property value and an elevation-permit flag. Use NFHL zones and NFIP ratings to get flood zones
@@ -16,6 +16,8 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+# ATTOM property_use_std codes eligible as candidates: the six single-family codes
+USE_CODES = ("376", "380", "382", "383", "385", "386")
 # ATTOM value fields carried onto the NFIP property
 VALUE_COLUMNS = [
     "market_value_total", "market_value_land", "market_value_improvements",
@@ -47,9 +49,9 @@ TIERS = [
     (["zip_key", "construction_year"], "12_zip_exact_year"),
     (["county_key", "construction_year"], "13_county_exact_year"),
     (["county_key", "construction_5yr"], "14_county_5yr"),
+    # last resort, added after LA -- construction year mostly missing there
+    (["blockgroup_key", "flood_zone_key"], "15_bg_zone_no_construction"),
 ]
-# last resort, added after LA -- construction year mostly missing there
-TIER_15 = (["blockgroup_key", "flood_zone_key"], "15_bg_zone_no_construction")
 
 # NFIP homes first insured before this year carry 2010-geography block groups, later ones 2020
 VINTAGE_SWITCH_YEAR = 2021 
@@ -155,12 +157,6 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--attom-nfhl-permits", default=None)
     p.add_argument("--out", default=None)
     p.add_argument("--tmp", default=None, help="DuckDB spill directory (default: under the system temp folder).")
-    p.add_argument("--use-codes", default="376,380,382,383,385,386",
-                   help="ATTOM property_use_std codes eligible as candidates. "
-                        "Default is the six agreed single-family codes; use 'all' to disable.")
-    p.add_argument("--add-tier-15", action=argparse.BooleanOptionalAction, default=True,
-                   help="Add the block group x flood zone fallback that ignores construction "
-                        "year, and let year-less ATTOM properties into the pool to reach it.")
     p.add_argument("--memory", default="16GB")
     p.add_argument("--threads", type=int, default=8)
     args = p.parse_args()
@@ -228,30 +224,10 @@ def load_properties(path: str, state: str) -> pd.DataFrame:
     return frame
 
 
-def use_code_filter(use_codes: str) -> str:
-    # single-family only. 'all' turns it off; 'blank' also lets through rows with
-    # no code -- those look like thin-record houses (median 3bed/1bath), not the
-    # 0-bed 0-bath lots and shops the other codes cover
-    if use_codes.strip().lower() == "all":
-        return "TRUE"
-    tokens = [t.strip() for t in use_codes.split(",") if t.strip()]
-    codes = [t for t in tokens if t.lower() != "blank"]
-    clauses = []
-    if codes:
-        clauses.append(f"trim(cast(property_use_std AS varchar)) IN ({sql_list(tuple(codes))})")
-    if any(t.lower() == "blank" for t in tokens):
-        clauses.append("coalesce(trim(cast(property_use_std AS varchar)),'')=''")
-    return "(" + " OR ".join(clauses) + ")" if clauses else "TRUE"
-
-
-def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str,
-                use_codes: str, allow_missing_construction: bool) -> None:
-    # eligible ATTOM pool: one row each, with NFHL flood zone + elevation flag
-    #09-06add in flags carried from attom_permits.py, and fall back to the permit block group when ATTOM's own geocode fails
-    year_filter = "TRUE" if allow_missing_construction else "p.construction_year BETWEEN 1700 AND 2027"
-    # A permit-link file written before the lift flag and the permit text existed lacks these columns
-    have = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet({q(enriched)})").fetchall()}
-    opt = lambda col, typ: f"cast({'e.' + col if col in have else 'NULL'} AS {typ}) {col}"
+def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str) -> None:
+    # eligible ATTOM pool: one row each, with NFHL flood zone + elevation flag and the flags carried from
+    # attom_permits.py; falls back to the permit block group when ATTOM's own geocode fails. Properties
+    # without a construction year stay in the pool, for the last tier
     con.execute(f"""
         CREATE TABLE attom AS
         WITH p AS (
@@ -264,7 +240,7 @@ def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str,
                  max(nullif(trim(cast(censusblockgroupfips AS varchar)),'')) blockgroup_key,
                  max(nullif(trim(cast(censusblockgroupfips2010 AS varchar)),'')) blockgroup_key_2010  
           FROM read_parquet({q(attom)})
-          WHERE {use_code_filter(use_codes)}
+          WHERE trim(cast(property_use_std AS varchar)) IN ({sql_list(USE_CODES)})
           GROUP BY 1
         ), e AS (SELECT * FROM read_parquet({q(enriched)}))
         SELECT p.* EXCLUDE(blockgroup_key),
@@ -281,9 +257,9 @@ def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str,
           cast(e.permit_status_last AS varchar) permit_status_last,   
           cast(e.permit_lift_no_flood AS integer) permit_lift_no_flood, 
           cast(e.permit_ancillary AS integer) permit_ancillary,         
-          {opt("permit_lift", "integer")},
-          {opt("permit_description", "varchar")},
-          {opt("permit_subtype", "varchar")},
+          cast(e.permit_lift AS integer) permit_lift,
+          cast(e.permit_description AS varchar) permit_description,
+          cast(e.permit_subtype AS varchar) permit_subtype,
           cast(e.permit_n_classifiers AS integer) permit_n_classifiers,        
           cast(e.permit_cl_home_addition AS integer) permit_cl_home_addition,  
           cast(e.permit_cl_remodel AS integer) permit_cl_remodel,             
@@ -315,7 +291,6 @@ def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str,
           cast(e.permit_attom_match_tier AS varchar) permit_attom_match_tier,
           false assigned
         FROM p INNER JOIN e USING(attomid)
-        WHERE {year_filter}
     """)
 
 
@@ -486,14 +461,11 @@ def main() -> None:
         con.execute(f"ALTER TABLE nfip ADD COLUMN {name} {dtype}")
 
     # the ATTOM pool to match against
-    build_attom(con, args.attom, args.attom_nfhl_permits, args.use_codes,
-                allow_missing_construction=args.add_tier_15)
-    print(f"{state}: {con.execute('SELECT count(*) FROM attom').fetchone()[0]:,} "
-          f"ATTOM candidates (use_codes={args.use_codes})")
+    build_attom(con, args.attom, args.attom_nfhl_permits)
+    print(f"{state}: {con.execute('SELECT count(*) FROM attom').fetchone()[0]:,} single-family ATTOM candidates")
 
     # down the ladder; each tier only sees leftovers
-    tiers = TIERS + [TIER_15] if args.add_tier_15 else list(TIERS)
-    for number, (keys, label) in enumerate(tiers, start=1):
+    for number, (keys, label) in enumerate(TIERS, start=1):
         if "blockgroup_key" in keys:
             # preferred vintage for each side first, then the other vintage as fallback
             total = 0

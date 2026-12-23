@@ -1,6 +1,6 @@
 """
 Authors: Anna Li
-Date: 2026-10-02
+Date: 2026-12-22
 
 Links ATTOM building permits (screened to home elevations by clean_permits.do) onto the
 ATTOM property file. Join by ATTOMID. then, do address and follow the tiers that Builty did.
@@ -64,6 +64,19 @@ GENERIC_FIRST_WORDS = {"ave", "st", "rd", "dr", "hwy", "highway", "county", "sta
 DIRECTION_RE = r"(?:n|s|e|w|ne|nw|se|sw)"
 STREET_TAIL_RE = r"\s+(?:apt|unit|ste|lot|bldg|building|parcel|ub clp|clp)\b.*$"
 
+# Jaro-Winkler rung: the best street must score at least the threshold and beat the runner-up by the margin
+JW_THRESHOLD = 0.90
+JW_MARGIN = 0.05
+
+# the geocoded panel's columns under the names the match works with
+ATTOM_COLUMNS = """
+    property_address_full, zip AS attom_zipcode, countycode, attomid AS "ATTOMID",
+    assessed_value_total AS "TAXASSESSEDVALUETOTAL",
+    assessed_value_improvements AS "TAXASSESSEDVALUEIMPROVEMENTS",
+    previous_assessed_value AS "PREVIOUSASSESSEDVALUE", year AS "TAXYEARASSESSED",
+    construction_year AS "YEARBUILT", construction_year AS "YEARBUILTEFFECTIVE",
+    censusblockgroupfips, geocode_match, longitude, latitude"""
+
 
 def loose_key(addr: pd.Series) -> pd.Series:
     # house number + first street word; ordinals stripped ("12th" -> "12"), leading
@@ -109,11 +122,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--tmp", default=None, help="DuckDB spill directory (default: under the system temp folder).")
     parser.add_argument("--threads", default=8, type=int)
     parser.add_argument("--memory", default="16GB")
-    parser.add_argument("--max-temp", default="200GB")
-    parser.add_argument("--exact-only", action="store_true",
-                        help="run the six exact tiers only (the pre-09-15 ladder)")
-    parser.add_argument("--jw-threshold", type=float, default=0.90)
-    parser.add_argument("--jw-margin", type=float, default=0.05)
     args = parser.parse_args()
     # Every path defaults to its place under the data root, so master.do passes the root and the state only
     data, st = Path(args.data), args.state.lower()
@@ -134,7 +142,6 @@ def open_duckdb(args: argparse.Namespace) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     con.execute(f"SET temp_directory={quote_sql(args.tmp)}")
     con.execute(f"SET memory_limit={quote_sql(args.memory)}")
-    con.execute(f"SET max_temp_directory_size={quote_sql(args.max_temp)}")
     con.execute(f"SET threads={args.threads}")
     con.execute("SET preserve_insertion_order=false")
     return con
@@ -247,89 +254,39 @@ def recover_zip(zipcodes: pd.Series, addresses: pd.Series) -> pd.Series:
     return stated.mask(stated == "", found)
 
 
-def load_permits(con: duckdb.DuckDBPyConnection, path: Path, state: str) -> pd.DataFrame:
+def load_permits(path: Path, state: str) -> pd.DataFrame:
     # read the permit elevation file and keep this state's rows
-    if path.suffix.lower() == ".dta":
-        permits = pd.read_stata(path, convert_categoricals=False)
-    else:
-        permits = con.execute(f"SELECT * FROM read_parquet({quote_sql(str(path))})").df()
+    permits = pd.read_stata(path, convert_categoricals=False)
     permits.columns = [column.upper() for column in permits.columns]
     return permits[permits["STATE"].fillna("").str.upper().eq(state)].copy()
 
 
 def add_permit_dates(permits: pd.DataFrame) -> None:
-    # the canonical file gives one YEAR per property; older permit-level extracts
-    # instead carry three raw date fields, so fall back through those
-    if "YEAR" in permits.columns:
-        permits["permit_year"] = pd.to_numeric(permits["YEAR"], errors="coerce")
-        permits["permit_date"] = pd.to_datetime(
-            permits["permit_year"].astype("Int64").astype(str) + "-01-01", errors="coerce")
-    else:
-        permits["permit_date"] = pd.to_datetime(permits["DATE_ISSUED"], errors="coerce")
-        for fallback in ["DATE_SUBMITTED", "DATE_FINALED"]:
-            permits["permit_date"] = permits["permit_date"].fillna(
-                pd.to_datetime(permits[fallback], errors="coerce"))
-        permits["permit_year"] = permits["permit_date"].dt.year
+    # the permit file gives one YEAR per address
+    permits["permit_year"] = pd.to_numeric(permits["YEAR"], errors="coerce")
+    permits["permit_date"] = pd.to_datetime(
+        permits["permit_year"].astype("Int64").astype(str) + "-01-01", errors="coerce")
 
 
-def attom_column_map(con: duckdb.DuckDBPyConnection, attom_input: str) -> tuple[dict, bool]:
-    # this runs against either the geocoded panel or the raw ATTOM extract, which
-    # name their columns differently, so work out which schema we were handed
-    columns = {row[0] for row in con.execute(
-        f"DESCRIBE SELECT * FROM read_parquet({quote_sql(attom_input)})").fetchall()}
-    raw = "PROPERTYADDRESSFULL" in columns
-    if not raw:
-        return {"address": "property_address_full", "zip": "zip", "county": "countycode",
-                "blockgroup": "censusblockgroupfips", "id": "attomid", "raw": False, "columns": columns}, False
-    return {"address": "PROPERTYADDRESSFULL", "zip": "PROPERTYADDRESSZIP",
-            "county": "SITUSSTATECOUNTYFIPS", "blockgroup": None, "id": "ATTOMID",
-            "raw": True, "columns": columns}, True
-
-#use taxassessed as market value and information is often unavailable and missing
-def attom_select_sql(schema: dict) -> str:
-    # line up the fields we want under one set of names regardless of which
-    # ATTOM file we read. A None source just becomes an empty column
-    raw, columns = schema["raw"], schema["columns"]
-    optional = lambda name: name if raw and name in columns else (None if raw else name.lower())
-    wanted = [
-        (schema["address"], schema["address"]),
-        (schema["zip"], "attom_zipcode"),
-        (schema["county"], schema["county"]),
-        ("ATTOMID" if raw else "attomid", "ATTOMID"),
-        ("TAXASSESSEDVALUETOTAL" if raw else "assessed_value_total", "TAXASSESSEDVALUETOTAL"),
-        ("TAXASSESSEDVALUEIMPROVEMENTS" if raw else "assessed_value_improvements", "TAXASSESSEDVALUEIMPROVEMENTS"),
-        ("PREVIOUSASSESSEDVALUE" if raw else "previous_assessed_value", "PREVIOUSASSESSEDVALUE"),
-        ("TAXYEARASSESSED" if raw else "year", "TAXYEARASSESSED"),
-        ("YEARBUILT" if raw else "construction_year", "YEARBUILT"),
-        ("YEARBUILTEFFECTIVE" if raw else "construction_year", "YEARBUILTEFFECTIVE"),
-        (schema["blockgroup"], "censusblockgroupfips"),
-        (None if raw else "geocode_match", "geocode_match"),
-        (optional("LONGITUDE"), "longitude"),
-        (optional("LATITUDE"), "latitude"),
-    ]
-    return ", ".join(f'"{source}" AS "{target}"' if source else f"'' AS \"{target}\""
-                     for source, target in wanted)
-
-
-def load_attom(con: duckdb.DuckDBPyConnection, attom_input: str, schema: dict,
-               permits: pd.DataFrame, state_fips: str, loose: bool = False) -> pd.DataFrame:
+def load_attom(con: duckdb.DuckDBPyConnection, attom_input: str,
+               permits: pd.DataFrame, state_fips: str) -> pd.DataFrame:
     # ATTOM has tens of millions of rows and we only care about the oens that show up with permits.
     #ATTOMID or exact address: come back with every assessment year
     #loose house-number + ZIP block: choose the latest assessment year, since the loose rungs only need the address and the id
     keys = permits[["addr_clean", "addr_nosuffix", "addr_compact", "zip_clean", "attomid_key"]].copy()
     keys["house_number"] = keys["addr_clean"].str.extract(r"^(\d+[a-z]?)\s")[0].fillna("")
     con.register("permit_keys", keys.drop_duplicates())
-    address, clean = schema["address"], addr_clean_sql(schema["address"])
+    clean = addr_clean_sql("property_address_full")
     rows = f"""
-        SELECT {attom_select_sql(schema)},
+        SELECT {ATTOM_COLUMNS},
                {clean} AS addr_clean,
                {addr_nosuffix_sql(clean)} AS addr_nosuffix,
                {addr_compact_sql(clean)} AS addr_compact,
-               {zip_clean_sql(schema["zip"])} AS zip_clean,
-               {county_clean_sql(schema["county"], state_fips)} AS attom_county_fips,
+               {zip_clean_sql("zip")} AS zip_clean,
+               {county_clean_sql("countycode", state_fips)} AS attom_county_fips,
                1 AS attom_record_present
         FROM read_parquet({quote_sql(attom_input)})
-        WHERE "{address}" IS NOT NULL AND trim("{address}") != ''
+        WHERE property_address_full IS NOT NULL AND trim(property_address_full) != ''
     """
     exact_hit = """(cast("ATTOMID" AS varchar) IN (SELECT attomid_key FROM permit_keys WHERE attomid_key != '')
                     OR addr_clean IN (SELECT addr_clean FROM permit_keys)
@@ -338,20 +295,19 @@ def load_attom(con: duckdb.DuckDBPyConnection, attom_input: str, schema: dict,
     attom = con.execute(f"SELECT * FROM ({rows}) WHERE {exact_hit}").df()
     print(f"ATTOM rows on the id and exact keys: {len(attom):,} ({attom['ATTOMID'].nunique():,} properties)")
 
-    if loose:
-        loose_hit = """(zip_clean IN (SELECT zip_clean FROM permit_keys WHERE zip_clean != '')
-                        AND regexp_extract(addr_clean, '^(\\d+[a-z]?)\\s', 1) IN (SELECT house_number FROM permit_keys WHERE house_number != ''))"""
-        others = [c for c in attom.columns if c not in ("ATTOMID", "TAXYEARASSESSED")]
-        agg = ", ".join(f'arg_max("{c}", "TAXYEARASSESSED") AS "{c}"' for c in others)
-        extra = con.execute(f"""
-            SELECT "ATTOMID", max("TAXYEARASSESSED") AS "TAXYEARASSESSED", {agg}
-            FROM ({rows}) WHERE {loose_hit} AND NOT {exact_hit} AND "TAXYEARASSESSED" IS NOT NULL
-            GROUP BY "ATTOMID"
-        """).df()[attom.columns]
-        print(f"ATTOM properties in the loose house-number + ZIP block: {len(extra):,}")
-        attom = pd.concat([attom, extra], ignore_index=True)
+    loose_hit = """(zip_clean IN (SELECT zip_clean FROM permit_keys WHERE zip_clean != '')
+                    AND regexp_extract(addr_clean, '^(\\d+[a-z]?)\\s', 1) IN (SELECT house_number FROM permit_keys WHERE house_number != ''))"""
+    others = [c for c in attom.columns if c not in ("ATTOMID", "TAXYEARASSESSED")]
+    agg = ", ".join(f'arg_max("{c}", "TAXYEARASSESSED") AS "{c}"' for c in others)
+    extra = con.execute(f"""
+        SELECT "ATTOMID", max("TAXYEARASSESSED") AS "TAXYEARASSESSED", {agg}
+        FROM ({rows}) WHERE {loose_hit} AND NOT {exact_hit} AND "TAXYEARASSESSED" IS NOT NULL
+        GROUP BY "ATTOMID"
+    """).df()[attom.columns]
+    print(f"ATTOM properties in the loose house-number + ZIP block: {len(extra):,}")
+    attom = pd.concat([attom, extra], ignore_index=True)
 
-    attom = attom.drop(columns=[schema["address"], schema["county"]], errors="ignore")
+    attom = attom.drop(columns=["property_address_full", "countycode"])
     attom["attom_assessment_year"] = pd.to_numeric(attom.pop("TAXYEARASSESSED"), errors="coerce")
     attom["attomid_key"] = clean_id(attom["ATTOMID"]).fillna("")
     return attom
@@ -444,43 +400,27 @@ def collapse_to_properties(permits: pd.DataFrame) -> pd.DataFrame:
     permits = permits.assign(attomid=clean_id(permits["ATTOMID"]))
     permits = permits.loc[permits["attomid"].notna()].copy()
     permits["elevation_year"] = pd.to_numeric(permits["permit_year"], errors="coerce")
-    #TO BE REVISED WITH CLASSIFIERS
-    # permit files simply lack them and the output carries nulls
-    for column in ["RETROFIT", "NEW_CONSTRUCTION"]:
-        permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
-    #the declared project value and funding source
-    for column in ["PROJECT_VALUE", "FUNDING_TYPE"]:
-        permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
-    # completion flag, issue year and raw status label from clean_permits.do (nulls on older files)
-    for column in ["COMPLETED", "YEAR_ISSUED"]:
-        permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
-    permits["STATUS"] = permits.get("STATUS", pd.Series("", index=permits.index)).fillna("").astype(str).str.strip()
-    # 10-16: kill year and last history status for removing dead permits
-    permits["YEAR_EXPIRED"] = pd.to_numeric(permits.get("YEAR_EXPIRED"), errors="coerce")
-    permits["STATUS_LAST"] = permits.get("STATUS_LAST", pd.Series("", index=permits.index)).fillna("").astype(str).str.strip()
-    for column in ["LIFT_NO_FLOOD", "ANCILLARY", "LIFT"]:  # 11-13: LIFT is the lift-rule flag of clean_permits.do
-        permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
-    # 10-19: ATTOM classifier flags
-    for column in ["N_CLASSIFIERS", "CL_HOME_ADDITION", "CL_REMODEL", "CL_FOUNDATIONS", "CL_DEMOLITION"]:
-        permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
+    # flags, years, classifier counts and the declared project value from clean_permits.do, as numbers
+    for column in ["RETROFIT", "NEW_CONSTRUCTION", "PROJECT_VALUE", "FUNDING_TYPE", "COMPLETED", "YEAR_ISSUED",
+                   "YEAR_EXPIRED", "LIFT_NO_FLOOD", "ANCILLARY", "LIFT", "N_CLASSIFIERS", "CL_HOME_ADDITION",
+                   "CL_REMODEL", "CL_FOUNDATIONS", "CL_DEMOLITION", "LONGITUDE_PERMIT", "LATITUDE_PERMIT"]:
+        permits[column] = pd.to_numeric(permits[column], errors="coerce")
+    for column in ["STATUS", "STATUS_LAST"]:
+        permits[column] = permits[column].fillna("").astype(str).str.strip()
     permits.loc[permits["PROJECT_VALUE"] <= 0, "PROJECT_VALUE"] = np.nan
-    for column in ["LONGITUDE_PERMIT", "LATITUDE_PERMIT"]:
-        permits[column] = pd.to_numeric(permits.get(column), errors="coerce")
-    permits["CENSUSBLOCKGROUPFIPS_PERMIT"] = permits.get(
-        "CENSUSBLOCKGROUPFIPS_PERMIT", pd.Series("", index=permits.index)).fillna("").astype(str)
-    # coordinates only count when the Builty geocode was a match
-    geo_ok = permits.get("GEOCODE_MATCH_PERMIT", pd.Series("", index=permits.index)).fillna("").astype(str).str.strip().eq("Match")
+    permits["CENSUSBLOCKGROUPFIPS_PERMIT"] = permits["CENSUSBLOCKGROUPFIPS_PERMIT"].fillna("").astype(str)
+    # coordinates only count when the permit's Census geocode was a match
+    geo_ok = permits["GEOCODE_MATCH_PERMIT"].fillna("").astype(str).str.strip().eq("Match")
     permits.loc[~geo_ok, ["LONGITUDE_PERMIT", "LATITUDE_PERMIT"]] = np.nan
     permits.loc[~geo_ok, "CENSUSBLOCKGROUPFIPS_PERMIT"] = ""
 
+    # the construction year comes from the matched ATTOM record, so a state without permits has none
     yearbuilt = pd.to_numeric(permits.get("YEARBUILT"), errors="coerce")
     permits["BUILT_AT_PERMIT"] = ((permits["elevation_year"] <= yearbuilt + 1)
                                   & (yearbuilt > 1700)).astype(float)
     permits.loc[permits["elevation_year"].isna() | yearbuilt.isna(), "BUILT_AT_PERMIT"] = np.nan
 
-    # 11-15: permit description and subtype text carried to the property, earliest event year first
-    for column in ["DESCRIPTION", "PERMIT_SUBTYPE"]:
-        permits[column] = permits.get(column, pd.Series(None, index=permits.index, dtype=object))
+    # permit description and subtype text carried to the property, earliest event year first
     text = (permits.sort_values("elevation_year", kind="stable").groupby("attomid", as_index=False)
             .agg(permit_description=("DESCRIPTION", join_text), permit_subtype=("PERMIT_SUBTYPE", join_text)))
 
@@ -516,16 +456,13 @@ def collapse_to_properties(permits: pd.DataFrame) -> pd.DataFrame:
     return linked
 
 
-def backfill_geography(result: pd.DataFrame, nfhl: str | None, state: str) -> pd.DataFrame:
+def backfill_geography(result: pd.DataFrame, nfhl: str, state: str) -> pd.DataFrame:
 # Some ATTOM parcels have no coordinates (ATTOM's geocode failed), so no block group and no NFHL zone, and they cannot reach the block-group or zone tiers of the NFIP match. 
 # For permit parcels only, fill the coordinates from the permit's Census geocode and, with  --nfhl, redo the flood-zone / community join for those points.
     result["coords_backfilled_permit"] = 0
     lon = pd.to_numeric(result["longitude"], errors="coerce")
     lat = pd.to_numeric(result["latitude"], errors="coerce")
-    match_col = "geocode_match" if "geocode_match" in result else ("match" if "match" in result else None)
-    attom_ok = lon.notna() & lat.notna()
-    if match_col:
-        attom_ok &= result[match_col].fillna("").astype(str).str.strip().eq("Match")
+    attom_ok = lon.notna() & lat.notna() & result["geocode_match"].fillna("").astype(str).str.strip().eq("Match")
     need = (result["permit_elevated"].eq(1) & ~attom_ok
             & result["permit_longitude"].notna() & result["permit_latitude"].notna())
     n_elev = int(result["permit_elevated"].eq(1).sum())
@@ -537,12 +474,8 @@ def backfill_geography(result: pd.DataFrame, nfhl: str | None, state: str) -> pd
 
     result.loc[need, "longitude"] = result.loc[need, "permit_longitude"].astype(float)
     result.loc[need, "latitude"] = result.loc[need, "permit_latitude"].astype(float)
-    if match_col:
-        result.loc[need, match_col] = "Match"
+    result.loc[need, "geocode_match"] = "Match"
     result.loc[need, "coords_backfilled_permit"] = 1
-    if not nfhl:
-        print(f"{state}: --nfhl not given, backfilled points keep no flood zone")
-        return result
 
     import geopandas as gpd
     from attom_nfhl import (COMMUNITY_FIELDS, FLOOD_FIELDS, attach_firm_dates, find_layer,
@@ -587,7 +520,7 @@ def backfill_geography(result: pd.DataFrame, nfhl: str | None, state: str) -> pd
 
 
 def apply_loose_tiers(con: duckdb.DuckDBPyConnection, permits: pd.DataFrame, attom: pd.DataFrame,
-                      value_columns: list[str], jw_threshold: float, jw_margin: float, state: str) -> pd.DataFrame:
+                      value_columns: list[str], state: str) -> pd.DataFrame:
     before = int((permits["attom_match_tier"] != "unmatched").sum())
 
     # rung 7: loose key, unique in the ZIP; then undo pairs whose directions disagree
@@ -623,7 +556,7 @@ def apply_loose_tiers(con: duckdb.DuckDBPyConnection, permits: pd.DataFrame, att
           SELECT permit_row_id, max(score) runner_up FROM ranked WHERE rk = 2 GROUP BY 1
         )
         SELECT b.permit_row_id, b.jw_key FROM ranked b LEFT JOIN runner u USING (permit_row_id)
-        WHERE b.rk = 1 AND b.score >= {jw_threshold} AND (u.runner_up IS NULL OR b.score - u.runner_up >= {jw_margin})
+        WHERE b.rk = 1 AND b.score >= {JW_THRESHOLD} AND (u.runner_up IS NULL OR b.score - u.runner_up >= {JW_MARGIN})
     """).df()
     con.unregister("jw_left")
     con.unregister("jw_right")
@@ -650,7 +583,7 @@ def main() -> None:
     con = open_duckdb(args)
 
     # bring in this state's elevation permits
-    permits = load_permits(con, permits_path, state)
+    permits = load_permits(permits_path, state)
 
     # a couple of states have no elevation permits at all; skip the match and
     # carry an empty permit frame into the property join below
@@ -662,8 +595,6 @@ def main() -> None:
     else:
         # work out when each elevation happened and which county it sits in
         add_permit_dates(permits)
-        if "PERMIT_ID" not in permits.columns:   # geocode_permits.py adds the id; a pre-geocode file lacks it
-            permits["PERMIT_ID"] = [f"row_{i}" for i in range(len(permits))]
         state_fips = permits["FIPS_STATE"].astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(2)
         county_fips = permits["FIPS_COUNTY"].astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(3)
         permits["county_fips"] = state_fips + county_fips
@@ -678,23 +609,21 @@ def main() -> None:
         permits["addr_compact"] = permits["addr_nosuffix"].str.replace(" ", "", regex=False)
         # ATTOM's own property id on the permit, the first match key; kept as ATTOMID_PERMIT
         # because the matched record's id lands in ATTOMID below
-        permits["attomid_key"] = clean_id(permits.get("ATTOMID", pd.Series("", index=permits.index))).fillna("")
+        permits["attomid_key"] = clean_id(permits["ATTOMID"]).fillna("")
         permits["attomid_key"] = permits["attomid_key"].where(permits["attomid_key"].str.fullmatch(r"\d+"), "")
         permits["ATTOMID_PERMIT"] = permits["attomid_key"]
-        permits = permits.drop(columns=["ATTOMID"], errors="ignore")
+        permits = permits.drop(columns="ATTOMID")
 
         # pull the matching ATTOM records and clean their addresses the same way
-        schema, _ = attom_column_map(con, attom_input)
-        loose = not args.exact_only  
-        attom = load_attom(con, attom_input, schema, permits, state_fips.iloc[0], loose=loose)
+        attom = load_attom(con, attom_input, permits, state_fips.iloc[0])
 
-        if loose:
-            for frame in (permits, attom):
-                frame["loose_key"] = loose_key(frame["addr_clean"])
-                frame["jw_key"] = ""
-            attom["attom_dir"] = street_direction(attom["addr_clean"])
-            attom["attom_street"] = street_string(attom["addr_clean"])
-            attom["jw_key"] = clean_id(attom["ATTOMID"])
+        # keys for the two loose rungs
+        for frame in (permits, attom):
+            frame["loose_key"] = loose_key(frame["addr_clean"])
+            frame["jw_key"] = ""
+        attom["attom_dir"] = street_direction(attom["addr_clean"])
+        attom["attom_street"] = street_string(attom["addr_clean"])
+        attom["jw_key"] = clean_id(attom["ATTOMID"])
 
         # start every permit off unmatched, with blank columns waiting to be filled
         value_columns = [c for c in attom.columns if c not in KEY_COLUMNS]
@@ -711,23 +640,18 @@ def main() -> None:
         for permit_keys, attom_keys, tier, require_unique in MATCH_TIERS:
             permits = apply_temporal_match(permits, attom, value_columns,
                                            permit_keys, attom_keys, tier, require_unique)
-        if loose:
-            permits = apply_loose_tiers(con, permits, attom, value_columns, args.jw_threshold, args.jw_margin, state)
+        permits = apply_loose_tiers(con, permits, attom, value_columns, state)
 
         # where the permit had no zip but the matched ATTOM record does, borrow theirs
         attom_zip = permits["attom_zipcode"].fillna("").astype(str).str.extract(r"^(\d{5})", expand=False).fillna("")
         borrowed = permits["zip_clean"].eq("") & attom_zip.ne("") & permits["attom_match_tier"].ne("unmatched")
         permits.loc[borrowed, "zip_clean"] = attom_zip[borrowed]
         permits.loc[borrowed, "ZIPCODE"] = attom_zip[borrowed]
-        if "ZIPCODE_SOURCE" not in permits.columns:
-            permits["ZIPCODE_SOURCE"] = ""
         permits.loc[borrowed, "ZIPCODE_SOURCE"] = "attom"
 
         # the value columns came back as objects, so make them numbers again
         for column in ["TAXASSESSEDVALUETOTAL", "TAXASSESSEDVALUEIMPROVEMENTS", "PREVIOUSASSESSEDVALUE",
                        "YEARBUILT", "YEARBUILTEFFECTIVE", "attom_assessment_year", "PROJECT_VALUE"]:
-            if column not in permits.columns:
-                permits[column] = np.nan
             permits[column] = pd.to_numeric(permits[column], errors="coerce")
 
         # the headline property value, falling back to the prior year where needed

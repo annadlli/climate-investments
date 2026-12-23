@@ -195,10 +195,9 @@ fi
 # 4. Assign ATTOM properties to NFIP properties.
 #
 # The identification step: one ATTOM property per NFIP property, down a ladder
-# of successively looser cells. --use-codes restricts the candidate pool to
-# single-family homes. --add-tier-15 appends a final block-group x flood-zone
-# tier for properties with no recorded construction year, which every earlier
-# tier requires and would otherwise drop.
+# of successively looser cells. The candidate pool is single-family homes. The
+# last tier is block group x flood zone, for properties with no recorded
+# construction year, which every earlier tier requires and would otherwise drop.
 # -----------------------------------------------------------------------------
 if step_needed "4/4" "${FINAL}"; then
     # 11-09: the matcher reads nfip_policy_years.parquet beside the properties file (build_nfip_policy_years.py)
@@ -207,8 +206,6 @@ if step_needed "4/4" "${FINAL}"; then
     "${PYTHON}" "${CODE}/nfip_attom.py" \
         --state "${STU}" --properties "${PROPERTIES}" --attom "${GEOCODED}" \
         --attom-nfhl-permits "${LINKED}" \
-        --use-codes 376,380,382,383,385,386 \
-        --add-tier-15 \
         --out "${FINAL}" --tmp "${TMP}/assignment" \
         --memory "${MEMORY}" --threads "${THREADS}"
 fi
