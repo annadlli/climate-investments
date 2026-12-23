@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Anna Li and Vendela Norman
-Date: 2026-12-22
+Date: 2026-12-23
 
 Description: Runs the data-construction pipeline for the climate-investments
     project.
@@ -77,9 +77,7 @@ local merge_nfip_hma                    = 0 // merge NFIP policies, claims, mult
 local attom_nfhl                        = 0 // merge Attom w/ NFHL flood zone data
 local attom_permits                     = 0 // link elevation permits to ATTOM properties
 local nfip_attom                        = 0 // merge ATTOM with NFIP using the matching tiers
-local parquet_dta                       = 0 // convert parquet file to Stata
-local attom_value                       = 0 // ATTOM market value for matched properties, every year, 2023 $ (after parquet_dta)
-local attom_value_dta                   = 0 // one Stata copy of the value files
+local attom_value                       = 0 // ATTOM market value for matched properties, every year, 2023 $
 local permit_homes                      = 0 // elevation-permit addresses with matched ATTOM property and house characteristics
 local impute_elev_cost                  = 0 // clean permit job values and impute missing elevation costs
 local complete                          = 0 // compile final analysis dataset 
@@ -182,22 +180,8 @@ if `nfip_attom' == 1 {
         shell `python' "`code'/build/nfip_attom.py" --data "`data'" --state "`state'"
     }
 }
-if `parquet_dta' == 1 {
-    foreach state of local states {
-        local st = lower("`state'")
-        shell `python' "`code'/build/parquet_dta.py" ///
-            --input "`data'/build/nfip_attom_pipeline_v2/nfip_attom_property/`st'_nfip_attom_property.parquet" ///
-            --output "`data'/build/nfip_attom_property/`st'_nfip_attom_property.dta" ///
-            --exclude permit_description permit_subtype
-    }
-}
 if `attom_value' == 1 {
     shell `python' "`code'/build/attom_value.py" --data "`data'" --states "`states'"
-}
-if `attom_value_dta' == 1 {
-    shell `python' "`code'/build/parquet_dta.py" ///
-        --input "`data'/build/attom_value/*_attom_value.parquet" ///
-        --output "`data'/build/attom_value/attom_value.dta"
 }
 if `permit_homes' == 1 {
     shell `python' "`code'/build/permit_homes.py" --data "`data'" --states "`states'"
