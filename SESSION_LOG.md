@@ -28,6 +28,7 @@ Drop the Stata copies of the link and value files from the pipeline, and with th
 - `clean/keep_gained.do` merged into Section 2 of `clean/clean_permits.do` (ten lines after the classifier exclusion; the `recovered` variable is dropped there). The script was deleted (it is in git history) and its switch left `master.do`.
 - `build/permit_homes.py` also carries the permit columns that come straight from ATTOM: county name, city, status, permit type and subtype, and the residential, commercial, mobile-home and new-construction classifier tags. The columns built from the status history are left out (Vendela).
 - `build/permit_homes.py` names the job value `elev_cost` in `permit_homes.dta`, labelled with ATTOM's definition, "Job value estimate provided by the contractor (2023 $)" (Vendela). Upstream files still call it `project_value`. ATTOM's schema file (`raw/ATTOM sample permits/sample/BuildingPermit.json`) defines it as the contractor's estimate before work starts; the permit data holds no actual construction cost, only this and the permit fees.
+- `build/permit_homes.py` fills a blank state FIPS code from the state's other permits (Vendela). It was blank on 825 addresses (FL 500, LA 241, TX 84), where ATTOM gives no county code; the county name and county code are still blank on those 825, of which 212 are matched to an ATTOM property and 220 are lifts. `permit_elevations.dta` upstream still has the blanks.
 
 ### Checks and results
 

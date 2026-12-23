@@ -70,7 +70,11 @@ def main():
         # the ATTOM file is property x tax year: take each characteristic from the latest year that has it
         frame = con.execute(f"""
             WITH p AS (
-                SELECT STATE AS state, FIPS_STATE AS fips_state, COUNTY AS county, FIPS_COUNTY AS fips_county,
+                -- ATTOM leaves the county code blank on some permits: the state code is filled from the state's other permits
+                SELECT STATE AS state,
+                       coalesce(nullif(trim(FIPS_STATE), ''),
+                                max(nullif(trim(FIPS_STATE), '')) OVER (PARTITION BY STATE)) AS fips_state,
+                       COUNTY AS county, FIPS_COUNTY AS fips_county,
                        ZIPCODE AS zipcode, LOCALITY AS locality, STREET_ADDRESS AS street_address,
                        cast(ATTOMID AS varchar) AS attomid, attom_match_tier,
                        YEAR AS year, YEAR_ISSUED AS year_issued,
