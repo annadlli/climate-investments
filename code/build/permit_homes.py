@@ -20,7 +20,8 @@ LABELS = {
     "attom_match_tier": "How the permit was matched to the ATTOM property",
     "year": "Elevation event year: finaled, else last status, else issue year",
     "year_issued": "Permit issue year",
-    "elev_cost": "Job value estimate provided by the contractor (2023 $)",
+    "elev_cost": "Contractor's job value estimate, largest over the address's permits (2023 $)",
+    "elev_cost_lift": "Contractor's job value estimate on the lift permit itself (2023 $)",
     "total_fees": "Permit fees (2023 $)",
     "funding_type": "Funding source (from permit text)",
     "retrofit": "Elevation permit on an existing structure (any permit)",
@@ -109,6 +110,23 @@ def main():
     con.close()
 
     out = pd.concat(frames, ignore_index=True)
+
+    # the job value on the address's own lift permits, to set beside the largest value over all its permits
+    address = ["state", "county", "street_address"]
+    permits = pd.concat([pd.read_stata(Path(args.data) / "clean" / "permit_states" / f"permit_elevations_{st}.dta",
+                                       columns=address + ["project_value", "lift", "ancillary", "date_issued"],
+                                       convert_categoricals=False) for st in states])
+    permits = permits[(permits.lift == 1) & (permits.ancillary != 1)].merge(out[address + ["year_issued", "year"]], on=address)
+    permits["year"] = (pd.to_numeric(permits.date_issued.str[:4], errors="coerce")
+                       .fillna(permits.year_issued).fillna(permits.year))
+    permits = permits.merge(pd.read_stata(Path(args.data) / "clean" / "cpi.dta")[["year", "cpi"]], on="year", how="left")
+    permits["elev_cost_lift"] = pd.to_numeric(permits.project_value, errors="coerce") / permits.cpi
+    lift_cost = permits[permits.elev_cost_lift >= 1000].groupby(address, as_index=False).elev_cost_lift.max()
+    out = out.merge(lift_cost, on=address, how="left")
+    out.loc[out.new_construction == 1, "elev_cost_lift"] = float("nan")
+    columns = list(out.columns[:-1])
+    columns.insert(columns.index("elev_cost") + 1, "elev_cost_lift")
+    out = out[columns]
     text = [c for c in out.columns if not pd.api.types.is_numeric_dtype(out[c])]
     for c in text:
         out[c] = out[c].astype(object).where(out[c].notna(), "")
