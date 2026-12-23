@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman, Anna Li
-Date: 2026-12-20
+Date: 2026-12-23
 
 Description: Prepares the final analysis dataset.
 
@@ -16,7 +16,7 @@ args data states
 clear
 foreach st of local states {
     local stl = strlower("`st'")
-    append using "`data'/build/nfip_attom_property/`stl'_nfip_attom_property.dta", ///
+    parqit appendin using "`data'/build/nfip_attom_pipeline_v2/nfip_attom_property/`stl'_nfip_attom_property.parquet", ///
         keep(state property_id_state assigned_attomid permit_elevated permit_elevation_year ///
              permit_retrofit permit_project_value permit_funding_type ///
              permit_completed permit_year_issued permit_status) //
@@ -55,7 +55,7 @@ merge m:1 state property_id_state using `links', keep(3) nogen
 
 * Merge in ATTOM market values 
 rename (assigned_attomid policy_year) (attomid year)
-merge m:1 attomid year using "`data'/build/attom_value/attom_value.dta", keep(1 3) nogen
+parqit mergein m:1 attomid year using "`data'/build/attom_value/*_attom_value.parquet", keep(1 3) nogen
 merge m:1 attomid using `descriptions', keep(1 3) nogen
 rename (attomid year value description) (assigned_attomid policy_year attom_value elev_description)
 
