@@ -62,23 +62,21 @@ local crosswalks                        = 0 // create geographic crosswalks
 local clean_cpi                         = 0 // clean CPI deflator data
 local clean_hma                         = 0 // clean FEMA HMA elevation grants (all programs)
 local clean_permits                     = 0 // screen ATTOM permits to home elevations, one row per address
-local geocode_permits                   = 0 // fill missing permit ZIP codes and block groups from the geocode cache ( 10-20: no Census call)
 local clean_permit_coverage             = 0 // ATTOM permit counts by county/ZIP/city x year; coverage flags (needs geocoded ATTOM)
-local clean_nfip_policies               = 1 // clean NFIP policies data
+local clean_nfip_policies               = 0 // clean NFIP policies data
 local clean_nfip_claims                 = 0 // clean NFIP claims data
 local clean_nfip_multiple_loss          = 0 // clean NFIP multiple-loss data
 
 // iii) Build 
 local prep_hma                          = 0 // collapse HMA grants across years to ZIP and county
 local prep_nfip_policies                = 0 // append NFIP policy data across states; collapse to property level for the ATTOM match
-local nfip_policy_years                 = 0 // 12-09: first and last policy year of each NFIP property, read by the ATTOM match
+local nfip_policy_years                 = 0 // first and last policy year of each NFIP property, read by the ATTOM match
 local merge_nfip_hma                    = 0 // merge NFIP policies, claims, multiple-loss data & HMA data
 local attom_nfhl                        = 0 // merge Attom w/ NFHL flood zone data
-local attom_permits                     = 0 // link elevation permits to ATTOM properties
+local attom_permits                     = 0 // link elevation permits to ATTOM properties; permit addresses with house characteristics (permit_homes.dta)
 local nfip_attom                        = 0 // merge ATTOM with NFIP using the matching tiers
 local attom_value                       = 0 // ATTOM market value for matched properties, every year, 2023 $
-local permit_homes                      = 0 // elevation-permit addresses with matched ATTOM property and house characteristics
-local impute_elev_cost                  = 0 // clean permit job values and impute missing elevation costs
+local impute_elev_cost                  = 1 // impute missing elevation costs
 local complete                          = 0 // compile final analysis dataset 
 
 // iv) Descriptives
@@ -132,9 +130,6 @@ if `clean_hma' == 1 {
 if `clean_permits' == 1 {
     do "`code'/clean/clean_permits.do" "`data'" "`states'"
 }
-if `geocode_permits' == 1 {
-    shell `python' "`code'/clean/geocode_permits.py" --data "`data'"
-}
 if `clean_permit_coverage' == 1 {
     shell `python' "`code'/clean/clean_permit_coverage.py" --data "`data'" --states "`states'"
 }
@@ -155,7 +150,7 @@ if `prep_hma' == 1 {
 if `prep_nfip_policies' == 1 {
     do "`code'/build/prep_nfip_policies.do" "`data'" "`states'"
 }
-if `nfip_policy_years' == 1 { // 12-09: runs after prep_nfip_policies and before the match
+if `nfip_policy_years' == 1 {
     shell `python' "`code'/build/build_nfip_policy_years.py" --data "`data'"
 }
 if `merge_nfip_hma' == 1 {
@@ -178,9 +173,6 @@ if `nfip_attom' == 1 {
 }
 if `attom_value' == 1 {
     shell `python' "`code'/build/attom_value.py" --data "`data'" --states "`states'"
-}
-if `permit_homes' == 1 {
-    shell `python' "`code'/build/permit_homes.py" --data "`data'" --states "`states'"
 }
 if `impute_elev_cost' == 1 {
     do "`code'/build/impute_elev_cost.do" "`data'"

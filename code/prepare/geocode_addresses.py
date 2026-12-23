@@ -1,13 +1,13 @@
 """
 Authors: Anna Li
-Date: 2026-10-20
+Date: 2026-12-23
 
 Description: One Census geocode for every address the pipeline uses, ATTOM properties and
     candidate permits, kept per state in build/census_geocode/{st}_addresses.parquet and keyed on
     the prepared street|city|state. A run sends only the addresses the store lacks, in two passes
     (current geography for block group, ZIP and coordinates; 2010 geography for the block group
     vintage the NFIP file also uses), so a later screen or rerun costs no Census calls.
-    build/attom_geocode.py and clean/geocode_permits.py read the store by the same key.
+    build/attom_geocode.py and build/attom_permits.py read the store by the same key.
 Source: https://geocoding.geo.census.gov/geocoder/geographies/addressbatch
 
 """

@@ -1,7 +1,7 @@
 """
 Authors: Anna Li
 Original Date: 2026-08-14
-Revised Date: 2026-12-22
+Revised Date: 2026-12-23
 
 Pairs each NFIP-insured property with one ATTOM property, so the insurance
 records pick up a property value and an elevation-permit flag. Use NFHL zones and NFIP ratings to get flood zones
@@ -32,8 +32,8 @@ LOW_RISK = ("D", "X", "XE")
 
 # match ladder, tightest first. each tier is (cell keys, name).
 # gives up precision one piece at a time: coarser geography, zone -> risk,
-# exact year -> 5yr window, then no flood info at all
-#total of 15
+# exact year -> 5yr window, then no flood info. there is no county tier and no tier without a
+# construction year: their cells hold hundreds of homes, so a home they alone would match stays unmatched
 TIERS = [
     (["blockgroup_key", "flood_zone_key", "construction_year"], "1_bg_zone_exact_year"),
     (["blockgroup_key", "flood_risk_key", "construction_year"], "2_bg_risk_exact_year"),
@@ -43,15 +43,13 @@ TIERS = [
     (["zip_key", "flood_risk_key", "construction_5yr", "postfirm_key"], "6_zip_risk_5yr_postfirm"),
     (["community_key", "flood_zone_key", "construction_year"], "7_community_zone_exact_year"),
     (["community_key", "flood_risk_key", "construction_5yr", "postfirm_key"], "8_community_risk_5yr_postfirm"),
-    (["county_key", "flood_zone_key", "construction_year"], "9_county_zone_exact_year"),
-    (["county_key", "flood_risk_key", "construction_5yr", "postfirm_key"], "10_county_risk_5yr_postfirm"),
-    (["blockgroup_key", "construction_year"], "11_bg_exact_year"),
-    (["zip_key", "construction_year"], "12_zip_exact_year"),
-    (["county_key", "construction_year"], "13_county_exact_year"),
-    (["county_key", "construction_5yr"], "14_county_5yr"),
-    # last resort, added after LA -- construction year mostly missing there
-    (["blockgroup_key", "flood_zone_key"], "15_bg_zone_no_construction"),
+    (["blockgroup_key", "construction_year"], "9_bg_exact_year"),
+    (["zip_key", "construction_year"], "10_zip_exact_year"),
 ]
+
+# a county whose assessor reports no construction year for more than this share of its single-family
+# ATTOM properties is left out of the match on both sides: its homes cannot be told apart by year
+NO_YEAR_CUTOFF = 0.5
 
 # NFIP homes first insured before this year carry 2010-geography block groups, later ones 2020
 VINTAGE_SWITCH_YEAR = 2021 
@@ -67,22 +65,19 @@ ASSIGNMENT_COLUMNS = {
     "attom_flood_zone_original": "varchar", "attom_flood_zone_key": "varchar",
     "attom_flood_risk_key": "varchar", "attom_nfhl_flood_matched": "boolean",
     "attom_property_use_std": "varchar",
-    "attom_nfhl_community_matched": "boolean", "permit_elevated": "integer",
-    "permit_elevation_year": "integer", "permit_n_properties": "integer",
+    "attom_nfhl_community_matched": "boolean", "elevation": "integer",
+    "elev_year": "integer", "permit_n_properties": "integer",
     "permit_merge_status": "integer", "permit_attom_match_tier": "varchar",
-    # 09-06: retrofit / new-construction flags and the geocode-backfill flag from attom_permits.py
-    "permit_retrofit": "integer", "permit_new_construction": "integer",
+    # new-construction flag and the geocode-backfill flag from attom_permits.py
+    "permit_new_construction": "integer",
     "permit_geo_backfilled": "integer",
     "permit_built_at_permit": "integer",   # 09-07: permit year within a year of ATTOM year built
-    "permit_completed": "integer", "permit_year_issued": "integer", "permit_status": "varchar",
-    "permit_year_expired": "integer", "permit_status_last": "varchar",   # 10-16: dead-permit rule inputs
-    "permit_lift_no_flood": "integer", "permit_ancillary": "integer",   
-    "permit_lift": "integer",   # 11-13: lift-rule flag
-    "permit_description": "varchar", "permit_subtype": "varchar",   # 11-15: permit text
-    "permit_n_classifiers": "integer", "permit_cl_home_addition": "integer", "permit_cl_remodel": "integer",   # 10-19: ATTOM classifier flags
-    "permit_cl_foundations": "integer", "permit_cl_demolition": "integer",   
+    "permit_year_issued": "integer", "permit_status": "varchar",
+    "elev_description": "varchar", "permit_subtype": "varchar",   # 11-15: permit text
+    "permit_home_addition": "integer", "permit_remodel": "integer",   # 10-19: ATTOM classifier flags
+    "permit_foundations": "integer", "permit_demolition": "integer",   
     # 09-12: builty cost and funding source
-    "permit_project_value": "double", "permit_funding_type": "integer",
+    "elev_cost": "double", "permit_funding_type": "integer",
     "blockgroup_vintage_used": "varchar",   # 09-21: which ATTOM block-group vintage the cell used
     "nfip_alive_at_permit": "integer",      # 09-22: 1 = insured in the permit year, 0 = not, NULL = no permit house in the cell
     "attom_value_year": "integer", "attom_value_lag": "integer",
@@ -226,8 +221,7 @@ def load_properties(path: str, state: str) -> pd.DataFrame:
 
 def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str) -> None:
     # eligible ATTOM pool: one row each, with NFHL flood zone + elevation flag and the flags carried from
-    # attom_permits.py; falls back to the permit block group when ATTOM's own geocode fails. Properties
-    # without a construction year stay in the pool, for the last tier
+    # attom_permits.py; falls back to the permit block group when ATTOM's own geocode fails
     con.execute(f"""
         CREATE TABLE attom AS
         WITH p AS (
@@ -245,26 +239,18 @@ def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str) -> No
         ), e AS (SELECT * FROM read_parquet({q(enriched)}))
         SELECT p.* EXCLUDE(blockgroup_key),
           coalesce(p.blockgroup_key, nullif(trim(cast(e.permit_blockgroup AS varchar)),'')) blockgroup_key,
-          cast(e.permit_retrofit AS integer) permit_retrofit,
           cast(e.permit_new_construction AS integer) permit_new_construction,
           cast(e.permit_built_at_permit AS integer) permit_built_at_permit,
-          cast(e.permit_project_value AS double) permit_project_value,
+          cast(e.elev_cost AS double) elev_cost,
           cast(e.permit_funding_type AS integer) permit_funding_type,
-          cast(e.permit_completed AS integer) permit_completed,        
           cast(e.permit_year_issued AS integer) permit_year_issued,    
           cast(e.permit_status AS varchar) permit_status,              
-          cast(e.permit_year_expired AS integer) permit_year_expired, 
-          cast(e.permit_status_last AS varchar) permit_status_last,   
-          cast(e.permit_lift_no_flood AS integer) permit_lift_no_flood, 
-          cast(e.permit_ancillary AS integer) permit_ancillary,         
-          cast(e.permit_lift AS integer) permit_lift,
-          cast(e.permit_description AS varchar) permit_description,
+          cast(e.elev_description AS varchar) elev_description,
           cast(e.permit_subtype AS varchar) permit_subtype,
-          cast(e.permit_n_classifiers AS integer) permit_n_classifiers,        
-          cast(e.permit_cl_home_addition AS integer) permit_cl_home_addition,  
-          cast(e.permit_cl_remodel AS integer) permit_cl_remodel,             
-          cast(e.permit_cl_foundations AS integer) permit_cl_foundations,      
-          cast(e.permit_cl_demolition AS integer) permit_cl_demolition,       
+          cast(e.permit_home_addition AS integer) permit_home_addition,  
+          cast(e.permit_remodel AS integer) permit_remodel,             
+          cast(e.permit_foundations AS integer) permit_foundations,      
+          cast(e.permit_demolition AS integer) permit_demolition,       
           coalesce(cast(e.coords_backfilled_permit AS integer),0) permit_geo_backfilled,
           -- pad community number to 6 digits to match NFIP
           CASE WHEN regexp_matches(trim(cast(e.nfip_community_id AS varchar)), '^[0-9]+(\\.0)?$')
@@ -284,8 +270,8 @@ def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str) -> No
                AS integer) END postfirm_key,
           cast(e.nfhl_flood_matched AS boolean) nfhl_flood_matched,
           cast(e.nfhl_community_matched AS boolean) nfhl_community_matched,
-          coalesce(cast(e.permit_elevated AS integer),0) permit_elevated,
-          cast(e.permit_elevation_year AS integer) permit_elevation_year,
+          coalesce(cast(e.elevation AS integer),0) elevation,
+          cast(e.elev_year AS integer) elev_year,
           coalesce(cast(e.permit_n_properties AS integer),0) permit_n_properties,
           cast(e.permit_merge_status AS integer) permit_merge_status,
           cast(e.permit_attom_match_tier AS varchar) permit_attom_match_tier,
@@ -314,9 +300,9 @@ def apply_tier(con: duckdb.DuckDBPyConnection, keys: list[str], label: str, tier
           SELECT {ks}, count(*) nfip_cell_n FROM nfip
           WHERE nfip_attom_merge_status=1 AND {valid}{nfip_where} GROUP BY {ks}
         ), a AS (
-          SELECT {ks}, count(*) attom_cell_n, sum((permit_elevated=1)::integer) permit_attom_cell_n,
+          SELECT {ks}, count(*) attom_cell_n, sum((elevation=1)::integer) permit_attom_cell_n,
                  -- 09-22: the cell's permit year (earliest, if several permit houses)
-                 min(CASE WHEN permit_elevated=1 THEN permit_elevation_year END) permit_year
+                 min(CASE WHEN elevation=1 THEN elev_year END) permit_year
           FROM {attom_src} WHERE assigned=false AND {valid} GROUP BY {ks}
         )
         SELECT n.*, a.attom_cell_n, a.permit_attom_cell_n, a.permit_year,
@@ -352,7 +338,7 @@ def apply_tier(con: duckdb.DuckDBPyConnection, keys: list[str], label: str, tier
                  a.flood_zone_key assigned_flood_zone_key,
                  a.flood_risk_key assigned_flood_risk_key,
                  row_number() over(partition by {ks}
-                   order by a.permit_elevated desc,
+                   order by a.elevation desc,
                             md5(s.match_cell_id||'|attom|fixed_seed|'||a.attomid)) cell_rank
           FROM {attom_src} a INNER JOIN cell_stats s USING({ks})
           WHERE a.assigned=false AND {valid}
@@ -378,23 +364,20 @@ def apply_tier(con: duckdb.DuckDBPyConnection, keys: list[str], label: str, tier
         "attom_property_use_std=h.property_use_std",
         "attom_nfhl_flood_matched=h.nfhl_flood_matched",
         "attom_nfhl_community_matched=h.nfhl_community_matched",
-        "permit_elevated=h.permit_elevated", "permit_elevation_year=h.permit_elevation_year",
+        "elevation=h.elevation", "elev_year=h.elev_year",
         "permit_n_properties=h.permit_n_properties", "permit_merge_status=h.permit_merge_status",
         "permit_attom_match_tier=h.permit_attom_match_tier",
         # 09-06: the three new flags ride onto the NFIP property with the rest
-        "permit_retrofit=h.permit_retrofit", "permit_new_construction=h.permit_new_construction",
+        "permit_new_construction=h.permit_new_construction",
         "permit_geo_backfilled=h.permit_geo_backfilled",
         "permit_built_at_permit=h.permit_built_at_permit",
-        "permit_completed=h.permit_completed", "permit_year_issued=h.permit_year_issued",
+        "permit_year_issued=h.permit_year_issued",
         "permit_status=h.permit_status",
-        "permit_year_expired=h.permit_year_expired", "permit_status_last=h.permit_status_last",  # 10-16
-        "permit_lift_no_flood=h.permit_lift_no_flood", "permit_ancillary=h.permit_ancillary",  # 10-18
-        "permit_lift=h.permit_lift",  # 11-13
-        "permit_description=h.permit_description", "permit_subtype=h.permit_subtype",  # 11-15
-        "permit_n_classifiers=h.permit_n_classifiers", "permit_cl_home_addition=h.permit_cl_home_addition", 
-        "permit_cl_remodel=h.permit_cl_remodel", "permit_cl_foundations=h.permit_cl_foundations",  
-        "permit_cl_demolition=h.permit_cl_demolition",  
-        "permit_project_value=h.permit_project_value", "permit_funding_type=h.permit_funding_type",
+        "elev_description=h.elev_description", "permit_subtype=h.permit_subtype",  # 11-15
+        "permit_home_addition=h.permit_home_addition", 
+        "permit_remodel=h.permit_remodel", "permit_foundations=h.permit_foundations",  
+        "permit_demolition=h.permit_demolition",  
+        "elev_cost=h.elev_cost", "permit_funding_type=h.permit_funding_type",
         f"blockgroup_vintage_used={q(bg_vintage) if bg_vintage else 'NULL'}",
         "nfip_alive_at_permit=h.alive_at_permit",
     ]
@@ -427,13 +410,13 @@ def attach_values(con: duckdb.DuckDBPyConnection, attom: str) -> None:
           SELECT n.property_id, v.value_year, {','.join('v.'+c for c in VALUE_COLUMNS)},
                  row_number() OVER (PARTITION BY n.property_id ORDER BY v.value_year DESC) rk
           FROM nfip n JOIN v ON v.attomid = n.assigned_attomid
-          WHERE v.value_year <= coalesce(n.permit_elevation_year, n.reference_year)
+          WHERE v.value_year <= coalesce(n.elev_year, n.reference_year)
         )
         SELECT n.* EXCLUDE(attom_value_year, attom_value_lag,
                            {','.join('attom_'+c for c in VALUE_COLUMNS)}),
-               coalesce(n.permit_elevation_year, n.reference_year) value_reference_year,
+               coalesce(n.elev_year, n.reference_year) value_reference_year,
                p.value_year attom_value_year,
-               coalesce(n.permit_elevation_year, n.reference_year) - p.value_year attom_value_lag,
+               coalesce(n.elev_year, n.reference_year) - p.value_year attom_value_lag,
                {','.join('p.'+c+' attom_'+c for c in VALUE_COLUMNS)}
         FROM nfip n LEFT JOIN pick p ON p.property_id = n.property_id AND p.rk = 1
     """)
@@ -464,6 +447,15 @@ def main() -> None:
     build_attom(con, args.attom, args.attom_nfhl_permits)
     print(f"{state}: {con.execute('SELECT count(*) FROM attom').fetchone()[0]:,} single-family ATTOM candidates")
 
+    # counties without construction years leave the match
+    con.execute(f"""CREATE TABLE no_year AS SELECT county_key FROM attom WHERE county_key IS NOT NULL
+                    GROUP BY 1 HAVING avg((construction_year IS NULL)::integer) > {NO_YEAR_CUTOFF}""")
+    for table in ("attom", "nfip"):
+        con.execute(f"DELETE FROM {table} WHERE county_key IN (SELECT county_key FROM no_year)")
+    print(f"{state}: {con.execute('SELECT count(*) FROM no_year').fetchone()[0]} counties without construction years "
+          f"left out; {con.execute('SELECT count(*) FROM nfip').fetchone()[0]:,} NFIP homes and "
+          f"{con.execute('SELECT count(*) FROM attom').fetchone()[0]:,} ATTOM properties remain")
+
     # down the ladder; each tier only sees leftovers
     for number, (keys, label) in enumerate(TIERS, start=1):
         if "blockgroup_key" in keys:
@@ -478,7 +470,9 @@ def main() -> None:
     attach_values(con, args.attom)
 
     out = Path(args.out)
-    con.execute(f"COPY (SELECT * FROM final ORDER BY property_id) TO {q(out)} (FORMAT PARQUET, COMPRESSION ZSTD)")
+    # only matched homes are written: complete.do keeps the homes it finds in this file
+    con.execute(f"COPY (SELECT * FROM final WHERE assigned_attomid IS NOT NULL ORDER BY property_id) "
+                f"TO {q(out)} (FORMAT PARQUET, COMPRESSION ZSTD)")
 
     con.close()
     print(f"Saved: {out}")

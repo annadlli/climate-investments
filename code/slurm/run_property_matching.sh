@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Authors: Anna Li
-# Date: 2026-08-25
+# Date: 2026-12-23
 #
 # Runs the four matching steps that link ATTOM elevation permits and ATTOM
 # property records onto the NFIP property universe, for one state.
@@ -95,7 +95,7 @@ if [[ -z "${NFHL_ROOT}" ]]; then
     NFHL_ROOT="${NFHL_ROOT:-${DATA}/raw/nfhl/nfhl}"
 fi
 GEOCODE_WORK="${DATA}/build/attom_geocode/${ST}_addr"
-PERMITS="${DATA}/clean/permit_elevations_zipfilled.dta"
+PERMITS="${DATA}/clean/permit_elevations.dta"
 PROPERTIES="${DATA}/clean/nfip_policies_property.dta"
 
 GEOCODED="${OUT_ROOT}/geocoded/${ST}_attom_geocoded.parquet"
