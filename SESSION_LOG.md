@@ -25,7 +25,8 @@ Drop the Stata copies of the link and value files from the pipeline, and with th
 - `master.do` (Vendela's, at her request): the `parquet_dta` and `attom_value_dta` switches and their calls removed; the `attom_value` comment no longer says it runs after `parquet_dta`.
 - `build/parquet_dta.py` moved to `build/archive/`.
 - `build/permit_homes.py` carries the `lift` flag into `permit_homes.dta`.
-- `clean/keep_gained.do` merged into Section 2 of `clean/clean_permits.do` (ten lines after the classifier exclusion; the `recovered` variable is dropped there). The script moved to `clean/archive/` and its switch left `master.do`.
+- `clean/keep_gained.do` merged into Section 2 of `clean/clean_permits.do` (ten lines after the classifier exclusion; the `recovered` variable is dropped there). The script was deleted (it is in git history) and its switch left `master.do`.
+- `build/permit_homes.py` also carries the permit columns that come straight from ATTOM: county name, city, status, permit type and subtype, and the residential, commercial, mobile-home and new-construction classifier tags. The columns built from the status history are left out (Vendela).
 
 ### Checks and results
 
@@ -35,11 +36,14 @@ Drop the Stata copies of the link and value files from the pipeline, and with th
 - `parqit` leaves one dataset characteristic in `analysis.dta` (`_dta[_parqit_fast_source_nonce]`).
 - The merged `clean_permits.do`, run in scratch on the Dropbox inputs (17 minutes): `permit_elevations.dta` identical to the file in Dropbox in values and row order (13,436 addresses, 37 variables).
 - Permit flags, FL / LA / TX: retrofit addresses 5,692 / 5,514 / 2,002, of which `lift` = 1 on 1,162 / 4,249 / 1,336. `complete.do` defines the elevation on `retrofit`, not `lift`. In a random draw of 90 addresses with the flag (first 170 characters of the text read), about 7 were not lifts (a sign, a pipe structure, foundation leveling) and 9 could not be judged; of 90 without it, 2 or 3 were lifts.
+- Lifts the screen misses: of all 1.28 million candidate permits, those with a raise verb next to house, home, residence, dwelling or structure number 7,454 / 5,608 / 3,905 (FL / LA / TX); 1,759 / 4,067 / 1,668 are kept with `lift`, 1,909 / 875 / 442 kept without it, 3,786 / 666 / 1,795 screened out. Of 105 read without `lift`, 4 to 7 were clear lifts: roughly 5 to 10% of lifts are missed. About 300 Louisiana permits of type "house raising" have a text that says foundation repair or leveling; undecided.
+- `geocode_permits.py`: the ZIP fill gives 58 addresses a ZIP, 28 of which then match by address; 160 of 9,385 NFIP permit homes come through a permit geocode.
+- Is `project_value` the elevation cost? It is ATTOM's declared job value for the whole permit, the largest over the address's screened permits. Among lift addresses with a value, it comes from a lift permit on 3,933 of 4,222, from a lift permit that is a trade or reconnect on 218, from another permit at the address on 71. Lift permits with no value: 25% / 42% / 62% (FL / LA / TX). Median among lift addresses, 2023 $: 158,407 / 143,208 / 42,533; under 30,000: 17% / 5% / 40%. Benchmark from `clean/hma_elevation.dta`, federal dollars obligated per property by project, median: 187,253 / 180,520 / 215,917 (327 / 369 / 42 projects); FEMA's amount paid per property in Louisiana, median 133,472 (857 records, not deflated). So the value is in FEMA's range in Louisiana, in Florida only outside the Jensen Beach block and the low tail, and not in Texas.
 - Repeated job values among lifts: in New Orleans, round declared amounts (130,000, 100,000 and 160,000 nominal dollars) on hundreds of permits in 2012-2014; in Jensen Beach, 148 numbered lots at one street address in 2025 with one text and one value.
 
 ### Data files changed (Dropbox)
 
-`build/permit_homes.dta` rebuilt on the current permits with the `lift` flag (13,436 addresses; the file of 12-09 held 13,198 from an older permit file and is in `~/climate_investments_backups/permit_homes_2026-12-09/`). The Stata copies of 12-22 (`build/nfip_attom_property/{fl,la,tx}_nfip_attom_property.dta`, `build/attom_value/attom_value.dta`) stay where they are and are no longer rebuilt. The coverage files are October's and were not rerun.
+`build/permit_homes.dta` rebuilt on the current permits with the `lift` flag and the ATTOM permit columns (13,436 addresses, 37 variables; the file of 12-09 held 13,198 from an older permit file and is in `~/climate_investments_backups/permit_homes_2026-12-09/`). The Stata copies of 12-22 (`build/nfip_attom_property/{fl,la,tx}_nfip_attom_property.dta`, `build/attom_value/attom_value.dta`) stay where they are and are no longer rebuilt. The coverage files are October's and were not rerun.
 
 ### Decisions
 
