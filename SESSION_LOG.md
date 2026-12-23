@@ -24,6 +24,8 @@ Drop the Stata copies of the link and value files from the pipeline, and with th
 - `build/complete.do` (Vendela's, at her request): `parqit appendin` reads the state link parquets and `parqit mergein` the value parquets, in place of `append` and `merge` on their Stata copies. Two lines changed.
 - `master.do` (Vendela's, at her request): the `parquet_dta` and `attom_value_dta` switches and their calls removed; the `attom_value` comment no longer says it runs after `parquet_dta`.
 - `build/parquet_dta.py` moved to `build/archive/`.
+- `build/permit_homes.py` carries the `lift` flag into `permit_homes.dta`.
+- `clean/keep_gained.do` merged into Section 2 of `clean/clean_permits.do` (ten lines after the classifier exclusion; the `recovered` variable is dropped there). The script moved to `clean/archive/` and its switch left `master.do`.
 
 ### Checks and results
 
@@ -31,10 +33,13 @@ Drop the Stata copies of the link and value files from the pipeline, and with th
 - `complete.do` reading parquet against the unchanged script, both run in scratch on the Dropbox inputs: `analysis.dta` has identical values, storage types and labels (16,380,277 home-years, 34 variables); the display format differs on `permit_status` and `permit_year_issued`; the extract is identical. 3.4 minutes against 3.8.
 - The extract in Dropbox differs from both scratch extracts (2,879,570 against 2,884,649 home-years): the draw depends on the random-number state, and the scratch runner does not set `master.do`'s seed.
 - `parqit` leaves one dataset characteristic in `analysis.dta` (`_dta[_parqit_fast_source_nonce]`).
+- The merged `clean_permits.do`, run in scratch on the Dropbox inputs (17 minutes): `permit_elevations.dta` identical to the file in Dropbox in values and row order (13,436 addresses, 37 variables).
+- Permit flags, FL / LA / TX: retrofit addresses 5,692 / 5,514 / 2,002, of which `lift` = 1 on 1,162 / 4,249 / 1,336. `complete.do` defines the elevation on `retrofit`, not `lift`. In a random draw of 90 addresses with the flag (first 170 characters of the text read), about 7 were not lifts (a sign, a pipe structure, foundation leveling) and 9 could not be judged; of 90 without it, 2 or 3 were lifts.
+- Repeated job values among lifts: in New Orleans, round declared amounts (130,000, 100,000 and 160,000 nominal dollars) on hundreds of permits in 2012-2014; in Jensen Beach, 148 numbered lots at one street address in 2025 with one text and one value.
 
 ### Data files changed (Dropbox)
 
-None. The Stata copies of 12-22 (`build/nfip_attom_property/{fl,la,tx}_nfip_attom_property.dta`, `build/attom_value/attom_value.dta`) stay where they are and are no longer rebuilt. The coverage files are October's and were not rerun.
+`build/permit_homes.dta` rebuilt on the current permits with the `lift` flag (13,436 addresses; the file of 12-09 held 13,198 from an older permit file and is in `~/climate_investments_backups/permit_homes_2026-12-09/`). The Stata copies of 12-22 (`build/nfip_attom_property/{fl,la,tx}_nfip_attom_property.dta`, `build/attom_value/attom_value.dta`) stay where they are and are no longer rebuilt. The coverage files are October's and were not rerun.
 
 ### Decisions
 

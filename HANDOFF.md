@@ -12,7 +12,7 @@ The whole pipeline after the Torch prepare has been rerun on FEMA's version 3 NF
 |---|---|
 | Raw files | Version 3 policies (parquet) and claims, refreshed multiple loss, in `raw/`. Version 2 in `raw/archive/`. |
 | NFIP side (`extract_nfip_policies` to `merge_nfip_hma`, `nfip_policy_years`) | 6,368,309 homes, 35,370,083 home-years, 2009 to September 2026. |
-| Permits (`clean_permits`, `keep_gained`, `geocode_permits`) | 13,436 addresses (FL 5,816, LA 5,594, TX 2,026), with the lift flag and the 240 hand-read lifts. `permit_elevations.dta` and its ZIP-filled copy hold these three states only; the other states' October files are still in `permit_states/`. |
+| Permits (`clean_permits`, `geocode_permits`) | 13,436 addresses (FL 5,816, LA 5,594, TX 2,026), with the lift flag and the 240 hand-read lifts. `permit_elevations.dta` and its ZIP-filled copy hold these three states only; the other states' October files are still in `permit_states/`. |
 | Link (`attom_permits`, `nfip_attom`) | Homes assigned an ATTOM property: FL 91.2%, LA 71.6%, TX 94.1%. Homes carrying a permit: 3,300 / 4,525 / 1,560. |
 | Values (`attom_value`) | Rebuilt for the ATTOM properties in the new link. |
 | `complete` | `analysis.dta`: 16,380,277 home-years, 2,925,664 homes, 2009-2025, 34 variables; 5,627 homes with a permit (FL 1,987, LA 2,604, TX 1,036), cost on 3,491. Property value is missing on 18% of home-years (FL 14%, LA 38%, TX 10%), in line with the share of homes without an assigned ATTOM property. |

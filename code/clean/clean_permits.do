@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman and Anna Li
-Date: 2026-10-02
+Date: 2026-12-23
 
 Description: Cleans the per-state ATTOM building-permit elevation candidates,
     restricting to true home elevations, and collapses them to one row per address
@@ -11,7 +11,7 @@ args data states
 * Set switches
 local screen = 1 // screen by state for true elevations 
 local clean  = 1 // clean and save final dataset
-local recover = 1 // 11-13: 1 also keeps the lifts the lift rule finds outside the screen; 12-09: set to 1, keep_gained.do then filters them
+local recover = 1 // 11-13: 1 also keeps the lifts the lift rule finds outside the screen; 12-09: set to 1, Section 2 then keeps those read by hand as lifts
 
 * -----------------------------------------------------------------------------
 * Section 1: Screen elevation permits by state
@@ -558,6 +558,17 @@ tab state if cl_exclude == 1
 drop if cl_exclude == 1
 drop cl_exclude
 
+* Of the addresses the recover switch adds, keep those read by hand as lifts
+preserve
+use state county zipcode street_address using "`data'/clean/permit_review/gained_elevations_1115_rev.dta", clear
+duplicates drop
+tempfile gained
+save `gained'
+restore
+merge m:1 state county zipcode street_address using `gained', keep(1 3)
+drop if recovered == 1 & _merge == 1
+drop recovered _merge
+
 * Elevation event year: finaled year, else last status year, else issue year
 gen year = year_finaled
 replace year = year_last   if mi(year)
@@ -631,7 +642,6 @@ label var new_construction "Elevated new construction (any permit)"
 label var lift_no_flood    "Lift-the-house phrase, no flood / FEMA / grant wording (any permit)"
 label var ancillary        "Trade or reconnect permit tied to a raise (any permit)"
 label var lift             "Text states a lift of the existing house (11-13 lift rule, any permit)" // 11-13 revision
-label var recovered        "Address kept only by the recover switch (every permit recovered)" // 12-09 revision
 label var n_classifiers       "Distinct ATTOM classifiers (max over the address's permits)"
 label var cl_residential      "ATTOM classifier RESIDENTIAL on some permit"
 label var cl_commercial       "ATTOM classifier COMMERCIAL or COMMERCIAL RENOVATION on some permit"

@@ -62,7 +62,6 @@ local crosswalks                        = 0 // create geographic crosswalks
 local clean_cpi                         = 0 // clean CPI deflator data
 local clean_hma                         = 0 // clean FEMA HMA elevation grants (all programs)
 local clean_permits                     = 0 // screen ATTOM permits to home elevations, one row per address
-local keep_gained                       = 0 // 12-09: of the permit addresses the recover switch adds, keeps the 241 read by hand as lifts
 local geocode_permits                   = 0 // fill missing permit ZIP codes and block groups from the geocode cache ( 10-20: no Census call)
 local clean_permit_coverage             = 0 // ATTOM permit counts by county/ZIP/city x year; coverage flags (needs geocoded ATTOM)
 local clean_nfip_policies               = 1 // clean NFIP policies data
@@ -132,9 +131,6 @@ if `clean_hma' == 1 {
 }
 if `clean_permits' == 1 {
     do "`code'/clean/clean_permits.do" "`data'" "`states'"
-}
-if `keep_gained' == 1 { // 12-09: runs after clean_permits and before geocode_permits
-    do "`code'/clean/keep_gained.do" "`data'"
 }
 if `geocode_permits' == 1 {
     shell `python' "`code'/clean/geocode_permits.py" --data "`data'"
