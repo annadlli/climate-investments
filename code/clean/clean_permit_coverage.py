@@ -110,13 +110,26 @@ def main():
         FROM permits WHERE zipcode IS NOT NULL
         GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
     """).fetchdf()
-    # city x year: the county is the modal county among the city's permits; year_first/year_last are its span
+    # ATTOM properties by ZIP x county, to place a city whose permits split evenly between two counties
+    panels = [str(geocoded / f"{st.lower()}_attom_geocoded.parquet") for st in with_panel]
+    con.execute("CREATE TABLE zip_homes (zipcode VARCHAR, countycode VARCHAR, homes BIGINT)")
+    if panels:
+        con.execute(f"""
+            INSERT INTO zip_homes
+            SELECT zip, countycode, count(DISTINCT attomid) FROM read_parquet({panels}) GROUP BY 1, 2
+        """)
+    # city x year: the county is the modal county among the city's permits; a tie goes to the county with
+    # the most ATTOM properties in the city's ZIP codes. year_first/year_last are the city's span
     locality = con.execute("""
         WITH modal AS (
-            SELECT state, locality, arg_max(countycode, n) AS countycode
+            SELECT c.state, c.locality, c.countycode
             FROM (SELECT state, locality, countycode, count(*) AS n
-                  FROM permits WHERE countycode IS NOT NULL AND locality IS NOT NULL GROUP BY 1, 2, 3)
-            GROUP BY 1, 2
+                  FROM permits WHERE countycode IS NOT NULL AND locality IS NOT NULL GROUP BY 1, 2, 3) c
+            LEFT JOIN (SELECT z.state, z.locality, h.countycode, sum(h.homes) AS homes
+                       FROM (SELECT DISTINCT state, locality, zipcode FROM permits) z
+                       JOIN zip_homes h USING (zipcode) GROUP BY 1, 2, 3) h USING (state, locality, countycode)
+            QUALIFY row_number() OVER (PARTITION BY c.state, c.locality
+                                       ORDER BY c.n DESC, coalesce(h.homes, 0) DESC, c.countycode) = 1
         ), ly AS (
             SELECT state, locality, year, count(*) AS permit_n_permits
             FROM permits WHERE locality IS NOT NULL GROUP BY 1, 2, 3
