@@ -1,6 +1,6 @@
 """
 Authors: Vendela Norman
-Date: 2026-12-09
+Date: 2026-12-23
 
 Description: One row per elevation-permit address with the ATTOM property it was matched to
     (attom_permits.py) and that property's building area, lot size, bedrooms, baths and
@@ -25,6 +25,7 @@ LABELS = {
     "funding_type": "Funding source (from permit text)",
     "retrofit": "Elevation permit on an existing structure (any permit)",
     "new_construction": "Elevated new construction (any permit)",
+    "lift": "Text states a lift of the existing house (any permit)",
     "lift_no_flood": "Lift-the-house phrase, no flood / FEMA / grant wording (any permit)",
     "ancillary": "Trade or reconnect permit tied to a raise (any permit)",
     "cl_remodel": "ATTOM classifier bathroom, kitchen or multi-room remodel on some permit",
@@ -68,7 +69,7 @@ def main():
                        cast(ATTOMID AS varchar) AS attomid, attom_match_tier,
                        YEAR AS year, YEAR_ISSUED AS year_issued,
                        PROJECT_VALUE AS project_value, TOTAL_FEES AS total_fees, FUNDING_TYPE AS funding_type,
-                       RETROFIT AS retrofit, NEW_CONSTRUCTION AS new_construction,
+                       RETROFIT AS retrofit, NEW_CONSTRUCTION AS new_construction, LIFT AS lift,
                        LIFT_NO_FLOOD AS lift_no_flood, ANCILLARY AS ancillary,
                        CL_REMODEL AS cl_remodel, CL_HOME_ADDITION AS cl_home_addition,
                        CL_FOUNDATIONS AS cl_foundations, CL_DEMOLITION AS cl_demolition,
