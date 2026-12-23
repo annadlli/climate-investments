@@ -69,7 +69,7 @@ by property_id: egen nfip_icc  = min(cond(claim_icc > 0, policy_year, .))
 by property_id: egen claim_collision = max(claim_over_coverage)
 
 * Drop extraneous variables
-drop originalconstructiondate originalnbdate censustract nfipratedcommunitynumber ///
+drop originalconstructiondate originalnbdate purchase_date censustract nfipratedcommunitynumber ///
     _flip claim_over_coverage // countycode kept for the Builty coverage merge in complete.do
 
 * -----------------------------------------------------------------------------

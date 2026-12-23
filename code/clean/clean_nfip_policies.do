@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman
-Date: 2026-12-20
+Date: 2026-12-23
 
 Description: Cleans the FEMA NFIP redacted policies data, restricting to 
     single-family residential policies.
@@ -41,10 +41,10 @@ foreach st of local states {
         postfirmconstructionindicator ratedfloodzone totalinsurancepremiumofthepolicy ///
         policycost totalbuildinginsurancecoverage totalcontentsinsurancecoverage ///
         elevationdifference lowestfloorelevation basefloodelevation numberoffloorsininsuredbuilding ///
-        censusgeoid) ///
+        censusgeoid propertypurchasedate foundationtype) ///
         (state zipcode elevated primary_residence post_firm flood_zone premium ///
         policy_cost coverage_building coverage_contents elevation_difference ///
-        lowest_floor_elevation bfe n_floors censusblockgroupfips)
+        lowest_floor_elevation bfe n_floors censusblockgroupfips purchase_date foundation)
 
     * Create additional variables
     // i) Policy year 
@@ -63,7 +63,7 @@ foreach st of local states {
     gen censustract = substr(censusblockgroupfips, 1, 11)
 
     * Convert merge variables to date format
-    foreach v of varlist originalnbdate originalconstructiondate {
+    foreach v of varlist originalnbdate originalconstructiondate purchase_date {
         gen _d = date(substr(`v',1,10), "YMD")
         drop `v'
         rename _d `v'
@@ -72,7 +72,7 @@ foreach st of local states {
 
     * Destring variables 
     destring elevated primary_residence post_firm premium policy_cost coverage_building ///
-        coverage_contents elevation_difference lowest_floor_elevation bfe n_floors, replace
+        coverage_contents elevation_difference lowest_floor_elevation bfe n_floors foundation, replace
 
     * Drop if property cannot be identified 
     drop if strlen(censusblockgroupfips) != 12 | mi(originalconstructiondate) | mi(originalnbdate)
@@ -151,6 +151,10 @@ foreach st of local states {
     replace elevation_difference = round(lowest_floor_elevation - bfe) if mi(elevation_difference)
     // viii) Replace implausible differences
     replace elevation_difference = . if abs(elevation_difference) > 30
+    // ix) Purchase dates on 1 January are defaults
+    replace purchase_date = . if doy(purchase_date) == 1
+    // x) Foundation codes of 0 are undefined
+    replace foundation = . if foundation == 0
 
     * Drop property-year duplicates 
     gen _premium = cond(mi(premium), -1, premium)
@@ -167,6 +171,12 @@ foreach st of local states {
     foreach var in bfe lowest_floor_elevation elevation_difference {
         bysort property_id (policy_year): replace `var' = `var'[_n-1] if mi(`var')
     }
+
+    * Fill missing foundation types with the home's nearest value
+    // Note: The code is mostly recorded from 2021 on, so earlier years take the home's first recorded value
+    bysort property_id (policy_year): replace foundation = foundation[_n-1] if mi(foundation)
+    gsort property_id -policy_year
+    by property_id: replace foundation = foundation[_n-1] if mi(foundation)
 
     * Deflate nominal variables to 2023 dollars
     ren policy_year year
@@ -186,7 +196,7 @@ foreach st of local states {
         censusblockgroupfips construction_year policy_year flood_zone elevated ///
         primary_residence originalnbdate originalconstructiondate sfha post_firm ///
         premium policy_cost coverage_building coverage_contents coverage_max risk_rating_2 ///
-        elevation_difference lowest_floor_elevation bfe // 
+        elevation_difference lowest_floor_elevation bfe purchase_date foundation // 
 
     * Label 
     label var property_id              "Property ID"
@@ -198,6 +208,11 @@ foreach st of local states {
     label var censusblockgroupfips     "Census block group"
     label var originalnbdate           "Original date of flood policy"
     label var originalconstructiondate "Original construction date"
+    label var purchase_date            "Property purchase date"
+    label var foundation               "Foundation type (NFIP)"
+    label define foundation_lbl 1 "slab" 2 "basement" 3 "crawlspace" 4 "elevated on posts, no enclosure" ///
+        5 "elevated on posts, enclosure" 6 "elevated on walls, enclosure", replace
+    label values foundation foundation_lbl
     label var construction_year        "Construction year"
     label var policy_year              "Policy year"
     label var flood_zone               "NFIP rated flood zone"
@@ -217,8 +232,8 @@ foreach st of local states {
 
     * Save
     order state property_id policy_year construction_year post_firm sfha primary_residence ///
-        elevated risk_rating_2 premium policy_cost coverage_building coverage_contents coverage_max
-    order originalconstructiondate censusblockgroupfips originalnbdate, last
+        elevated risk_rating_2 premium policy_cost coverage_building coverage_contents coverage_max foundation
+    order originalconstructiondate censusblockgroupfips originalnbdate purchase_date, last
     sort state property_id policy_year
     compress 
     sa "`data'/clean/nfip_policies_state/`stl'.dta", replace
