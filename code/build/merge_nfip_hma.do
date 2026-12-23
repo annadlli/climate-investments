@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman
-Date: 2026-12-10
+Date: 2026-12-23
 
 Description: Merges NFIP claims, multiple-loss status and FMA grants onto the
     NFIP policies panel.
@@ -26,7 +26,8 @@ merge m:1 originalconstructiondate censusblockgroupfips originalnbdate ///
 * Merge NFIP claims data 
 ren policy_year year_loss
 merge 1:1 originalconstructiondate censusblockgroupfips originalnbdate year_loss ///
-    using "`data'/clean/nfip_claims_panel.dta", keep(1 3) keepusing(claim_cb claim_icc icc claim_over_coverage) nogen
+    using "`data'/clean/nfip_claims_panel.dta", keep(1 3) keepusing(claim_cb claim_icc icc claim_over_coverage ///
+    damage_building damage_contents damage_cb) nogen
 ren year_loss policy_year
 
 * Merge in HMA grant data
@@ -42,7 +43,8 @@ merge m:1 countycode using "`data'/clean/hma_county.dta", keep(1 3) ///
 * -----------------------------------------------------------------------------
 
 * Set missings to 0   
-foreach var in claim_cb claim_icc icc claim_over_coverage nfip_rl nfip_srl hma_n_properties hma_spend { 
+foreach var in claim_cb claim_icc icc claim_over_coverage damage_building damage_contents damage_cb ///
+    nfip_rl nfip_srl hma_n_properties hma_spend { 
     replace `var' = 0 if mi(`var')
 }
 
@@ -54,7 +56,7 @@ foreach var in nfip_rl nfip_srl {
 }
 
 * Rename
-ren (nfip_rl nfip_srl claim_cb) (rl srl claim)
+ren (nfip_rl nfip_srl claim_cb damage_cb) (rl srl claim damage)
 
 * Create additional variables 
 // i) Cumulative claims paid (building + contents)
@@ -88,7 +90,7 @@ label var claim_collision    "Property id shared by several structures (payout e
 sort state property_id policy_year
 order state property_id policy_year construction_year post_firm sfha primary_residence ///
     elevated risk_rating_2 rl srl premium policy_cost coverage_building coverage_contents coverage_max claim ///
-    cumulative_claims claim_icc icc nfip_flip nfip_icc claim_collision
+    damage damage_building damage_contents cumulative_claims claim_icc icc nfip_flip nfip_icc claim_collision
 order zipcode censusblockgroupfips property_id_state, last
 compress 
 save "`data'/build/nfip_hma_panel.dta", replace

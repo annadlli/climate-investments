@@ -1,6 +1,6 @@
 /******************************************************************************
 Authors: Vendela Norman
-Date: 2026-12-20
+Date: 2026-12-23
 
 Description: Cleans the FEMA NFIP redacted claims data. 
 
@@ -37,19 +37,19 @@ egen property_id = group(originalconstructiondate censusgeoid originalnbdate)
 keep property_id originalconstructiondate censusgeoid originalnbdate state reportedzipcode ///
      dateofloss yearofloss amountpaidonbuildingclaim amountpaidoncontentsclaim buildingpropertyvalue ///
      ratedfloodzone numberoffloors totalbuildinginsurancecoverage totalcontentsinsurancecoverage ///
-     buildingdamageamount buildingdeductiblecode netbuildingpaymentamount netcontentspaymentamount ///
-     buildingreplacementcost neticcpaymentamount 
+     buildingdamageamount contentsdamageamount buildingdeductiblecode netbuildingpaymentamount ///
+     netcontentspaymentamount buildingreplacementcost neticcpaymentamount nonpaymentreasonbuilding
 
  * Rename
 ren (reportedzipcode yearofloss netbuildingpaymentamount netcontentspaymentamount ///
      totalbuildinginsurancecoverage totalcontentsinsurancecoverage buildingpropertyvalue ///
-     ratedfloodzone neticcpaymentamount censusgeoid) /// 
+     ratedfloodzone neticcpaymentamount censusgeoid buildingdamageamount contentsdamageamount) /// 
     (zipcode year_loss claim_building claim_contents coverage_building coverage_contents ///
-     property_val_nfip flood_zone claim_icc censusblockgroupfips)
+     property_val_nfip flood_zone claim_icc censusblockgroupfips damage_building damage_contents)
 
 * Destring 
 ds state zipcode censusblockgroupfips dateofloss originalconstructiondate originalnbdate ///
-    flood_zone buildingdeductiblecode, not
+    flood_zone buildingdeductiblecode nonpaymentreasonbuilding, not
 destring `r(varlist)', replace
 
 * Convert merge variables to date format
@@ -77,16 +77,22 @@ drop amountpaidonbuildingclaim amountpaidoncontentsclaim
 
 * Create additional variables
 egen claim_cb = rowtotal(claim_building claim_contents) // total claims across building + contents
+egen damage_cb = rowtotal(damage_building damage_contents) // total damage across building + contents
 
 * Deflate nominal variables
-foreach var in claim_building claim_contents claim_cb claim_icc property_val_nfip ///
-    coverage_building coverage_contents { 
+foreach var in claim_building claim_contents claim_cb claim_icc damage_building damage_contents ///
+    damage_cb property_val_nfip coverage_building coverage_contents { 
     replace `var' = `var' / cpi if !mi(`var') & !mi(cpi)
 }
 drop cpi
 
 * Drop rejected and uncashed claims 
-drop if claim_cb <= 0 // rejected or uncashed
+// Note: Losses denied as below the deductible are kept, with a payment of zero
+drop if claim_cb <= 0 & !(nonpaymentreasonbuilding == "01" & damage_cb > 0) // rejected or uncashed
+gen _unpaid = claim_cb <= 0
+foreach var in claim_building claim_contents claim_cb { 
+    replace `var' = 0 if _unpaid == 1
+}
 
 * Drop duplicates
 duplicates drop
@@ -95,12 +101,13 @@ duplicates drop
 // Note: One raw record is one payment transaction, so dollar amounts are summed
 // within property-year
 bys property_id year_loss: gen n_records = _N // number of transactions per property-year
-foreach var in claim_building claim_contents claim_cb claim_icc { 
+foreach var in claim_building claim_contents claim_cb claim_icc damage_building damage_contents damage_cb { 
     bys property_id year_loss: egen _t = total(`var')
     replace `var' = _t
     drop _t
 }
-bys property_id year_loss (dateofloss): keep if _n == 1
+bys property_id year_loss (_unpaid dateofloss coverage_building coverage_contents ///
+    property_val_nfip flood_zone zipcode state): keep if _n == 1
 isid property_id year_loss
 
 * Create additional variables
@@ -111,8 +118,8 @@ gen claim_over_coverage = claim_cb > coverage_building + coverage_contents if !m
 replace claim_cb = coverage_building + coverage_contents if claim_over_coverage == 1
 
 * Drop additional variables 
-drop dateofloss numberoffloors buildingdeductiblecode buildingdamageamount buildingreplacementcost ///
-    coverage_building coverage_contents
+drop dateofloss numberoffloors buildingdeductiblecode nonpaymentreasonbuilding buildingreplacementcost ///
+    coverage_building coverage_contents _unpaid
 
 * Label variables
 label var state                    "State"
@@ -124,8 +131,11 @@ label var year_loss                "Year of loss"
 label var claim_building           "Amount paid on building claim (2023 $)"
 label var claim_contents           "Amount paid on contents claim (2023 $)"
 label var claim_cb                 "Total amount paid, building + contents (2023 $)"
+label var damage_building          "Building damage recorded by the adjuster (2023 $)"
+label var damage_contents          "Contents damage recorded by the adjuster (2023 $)"
+label var damage_cb                "Total damage recorded by the adjuster, building + contents (2023 $)"
 label var claim_over_coverage      "Payout exceeded building + contents coverage (id shared by several structures)"
-label var n_records                "Claim payment records in the property-year"
+label var n_records                "Claim records in the property-year"
 label var claim_icc                "Increased Cost of Compliance payment (2023 $)" 
 label var icc                      "Increased Cost of Compliance payment in the property-year"
 label var property_val_nfip        "Building property value (NFIP, 2023 $)"
@@ -133,7 +143,8 @@ label var originalconstructiondate "Original construction date"
 label var originalnbdate           "Original new-business policy date"
 
 * Save data
-order state zipcode censusblockgroupfips property_id flood_zone year_loss claim*
+order state zipcode censusblockgroupfips property_id flood_zone year_loss claim_building damage_building ///
+    claim_contents damage_contents claim_cb damage_cb claim*
 order originalconstructiondate originalnbdate, last
 sort state zipcode censusblockgroupfips property_id year_loss 
 compress
