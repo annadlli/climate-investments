@@ -14,8 +14,8 @@ import duckdb
 import pandas as pd
 
 LABELS = {
-    "state": "State", "fips_state": "State FIPS", "fips_county": "County FIPS", "zipcode": "ZIP code",
-    "street_address": "Street address",
+    "state": "State", "fips_state": "State FIPS", "county": "County name", "fips_county": "County FIPS",
+    "zipcode": "ZIP code", "locality": "Site address city", "street_address": "Street address",
     "attomid": "ATTOM property ID matched to the permit address (empty if unmatched)",
     "attom_match_tier": "How the permit was matched to the ATTOM property",
     "year": "Elevation event year: finaled, else last status, else issue year",
@@ -28,12 +28,18 @@ LABELS = {
     "lift": "Text states a lift of the existing house (any permit)",
     "lift_no_flood": "Lift-the-house phrase, no flood / FEMA / grant wording (any permit)",
     "ancillary": "Trade or reconnect permit tied to a raise (any permit)",
+    "cl_residential": "ATTOM classifier RESIDENTIAL on some permit",
+    "cl_commercial": "ATTOM classifier COMMERCIAL or COMMERCIAL RENOVATION on some permit",
+    "cl_mobile_home": "ATTOM classifier MOBILE HOMES on some permit",
+    "cl_new_construction": "ATTOM classifier NEW CONSTRUCTION incl. BETA on some permit",
     "cl_remodel": "ATTOM classifier bathroom, kitchen or multi-room remodel on some permit",
     "cl_home_addition": "ATTOM classifier HOME ADDITION on some permit",
     "cl_foundations": "ATTOM classifier FOUNDATIONS on some permit",
     "cl_demolition": "ATTOM classifier DEMOLITION on some permit",
     "n_permits": "ATTOM permits at this address",
     "completed": "Some permit at the address has a FINAL or COMPLETE row",
+    "status": "Permit status (snapshot on the permit record)",
+    "permit_subtype": "Permit type - subtype",
     "description": "Permit description",
     "area_building": "ATTOM building area (sq ft), latest tax year with a value",
     "area_lot_acres": "ATTOM lot size (acres), latest tax year with a value",
@@ -64,16 +70,19 @@ def main():
         # the ATTOM file is property x tax year: take each characteristic from the latest year that has it
         frame = con.execute(f"""
             WITH p AS (
-                SELECT STATE AS state, FIPS_STATE AS fips_state, FIPS_COUNTY AS fips_county,
-                       ZIPCODE AS zipcode, STREET_ADDRESS AS street_address,
+                SELECT STATE AS state, FIPS_STATE AS fips_state, COUNTY AS county, FIPS_COUNTY AS fips_county,
+                       ZIPCODE AS zipcode, LOCALITY AS locality, STREET_ADDRESS AS street_address,
                        cast(ATTOMID AS varchar) AS attomid, attom_match_tier,
                        YEAR AS year, YEAR_ISSUED AS year_issued,
                        PROJECT_VALUE AS project_value, TOTAL_FEES AS total_fees, FUNDING_TYPE AS funding_type,
                        RETROFIT AS retrofit, NEW_CONSTRUCTION AS new_construction, LIFT AS lift,
                        LIFT_NO_FLOOD AS lift_no_flood, ANCILLARY AS ancillary,
+                       CL_RESIDENTIAL AS cl_residential, CL_COMMERCIAL AS cl_commercial,
+                       CL_MOBILE_HOME AS cl_mobile_home, CL_NEW_CONSTRUCTION AS cl_new_construction,
                        CL_REMODEL AS cl_remodel, CL_HOME_ADDITION AS cl_home_addition,
                        CL_FOUNDATIONS AS cl_foundations, CL_DEMOLITION AS cl_demolition,
-                       N_PERMITS AS n_permits, COMPLETED AS completed, DESCRIPTION AS description
+                       N_PERMITS AS n_permits, COMPLETED AS completed, STATUS AS status,
+                       PERMIT_SUBTYPE AS permit_subtype, DESCRIPTION AS description
                 FROM read_parquet('{permits}')
             ), a AS (
                 SELECT cast(attomid AS varchar) AS attomid,
