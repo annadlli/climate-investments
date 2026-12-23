@@ -4,7 +4,8 @@ Date: 2026-12-23
 
 Description: One row per elevation-permit address with the ATTOM property it was matched to
     (attom_permits.py) and that property's building area, lot size, bedrooms, baths and
-    construction year, for impute_elev_cost.do.
+    construction year, for impute_elev_cost.do. The foundation type is not in the geocoded panel
+    and is read from the raw ATTOM property file, which therefore has to be on the machine.
 """
 
 import argparse
@@ -47,6 +48,16 @@ LABELS = {
     "bedrooms": "ATTOM bedrooms, latest tax year with a value",
     "baths": "ATTOM baths, latest tax year with a value",
     "construction_year": "ATTOM construction year",
+    "foundation": "ATTOM foundation type, earliest tax year with a code",
+}
+
+# ATTOM's foundation codes (catalog of elements, tax assessor codes); 0 and 999 are unknown
+FOUNDATION = {
+    1: "No foundation", 100: "Slab", 101: "Concrete beam and slab", 105: "Concrete", 110: "Mud sill", 115: "Earth",
+    120: "Crossed walls", 200: "Footing", 201: "Footing, continuous", 202: "Footing, spread", 300: "Pile",
+    301: "Pile, concrete", 302: "Pile, wood", 400: "Pier or post and beam", 401: "Pier or post, wood",
+    403: "Open piers", 404: "Closed piers", 501: "Raised", 510: "Stem wall or crawlspace", 920: "Wood",
+    921: "Stone", 922: "Masonry", 923: "Block", 924: "Brick", 930: "Retaining wall",
 }
 
 
@@ -68,6 +79,7 @@ def main():
     for st in states:
         permits = pipeline / "attom_permits" / f"{st}_permits_matched.parquet"
         attom = pipeline / "geocoded" / f"{st}_attom_geocoded.parquet"
+        raw = Path(args.data) / "raw" / "attom" / f"attom_{st}.parquet"
         # the ATTOM file is property x tax year: take each characteristic from the latest year that has it
         frame = con.execute(f"""
             WITH p AS (
@@ -99,9 +111,17 @@ def main():
                 FROM read_parquet('{attom}')
                 WHERE cast(attomid AS varchar) IN (SELECT attomid FROM p WHERE attomid IS NOT NULL)
                 GROUP BY 1
+            ), f AS (
+                -- the earliest code is the closest the assessor record comes to the foundation before the lift
+                SELECT cast(ATTOMID AS varchar) AS attomid,
+                       arg_min(cast(FOUNDATION AS integer), TAXYEARASSESSED) AS foundation
+                FROM read_parquet('{raw}')
+                WHERE cast(ATTOMID AS varchar) IN (SELECT attomid FROM p WHERE attomid IS NOT NULL)
+                  AND try_cast(FOUNDATION AS integer) NOT IN (0, 999) AND TAXYEARASSESSED > 0
+                GROUP BY 1
             )
-            SELECT p.*, a.area_building, a.area_lot_acres, a.bedrooms, a.baths, a.construction_year
-            FROM p LEFT JOIN a USING (attomid)
+            SELECT p.*, a.area_building, a.area_lot_acres, a.bedrooms, a.baths, a.construction_year, f.foundation
+            FROM p LEFT JOIN a USING (attomid) LEFT JOIN f USING (attomid)
             ORDER BY state, fips_county, street_address
         """).df()
         print(f"{st.upper()}: {len(frame):,} permit addresses, {frame.attomid.notna().sum():,} matched to ATTOM, "
@@ -131,7 +151,7 @@ def main():
     for c in text:
         out[c] = out[c].astype(object).where(out[c].notna(), "")
     out.to_stata(Path(args.data) / "build" / "permit_homes.dta", write_index=False, version=118,
-                 convert_strl=["description"], variable_labels=LABELS)
+                 convert_strl=["description"], variable_labels=LABELS, value_labels={"foundation": FOUNDATION})
 
 
 if __name__ == "__main__":
