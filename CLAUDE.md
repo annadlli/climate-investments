@@ -40,7 +40,9 @@ in `master.do`; no hardcoded user paths in scripts.)
 
 Python runs from the repo's `.venv`, built by `uv sync` from `pyproject.toml` and `uv.lock`; `master.do`
 points at it on every machine. The prepare steps and `attom_geocode` run on Torch (the shell drivers in
-`slurm/` wrap the same scripts); every later step runs on a laptop from `master.do`.
+`slurm/` wrap the same scripts); every later step runs on a laptop from `master.do`. Stata reads parquet
+with the SSC package `parqit` (`ssc install parqit`, once per machine): `complete.do` reads the link and
+value parquets with it, so the pipeline writes no Stata copies of them.
 
 ## Pipeline (`master.do`, construction only)
 
@@ -70,8 +72,7 @@ build/attom_geocode.py            -> build/nfip_attom_pipeline_v2/geocoded/{st}_
 build/attom_nfhl.py               -> build/nfip_attom_pipeline_v2/nfhl_matches/{st}_attom_nfhl.parquet  (flood zone and NFIP community of each ATTOM property)
 build/attom_permits.py            -> build/nfip_attom_pipeline_v2/attom_permits/{st}_attom_permits.parquet  (elevation permits linked to ATTOM properties)
 build/nfip_attom.py               -> build/nfip_attom_pipeline_v2/nfip_attom_property/{st}_nfip_attom_property.parquet  (one ATTOM property per NFIP home, by tiered cells)
-build/parquet_dta.py              -> build/nfip_attom_property/{st}_nfip_attom_property.dta  (Stata copy, without the permit text)
-build/attom_value.py              -> build/attom_value/{st}_attom_value.parquet  (market value, 2023 $, for the ATTOM properties in the link parquets, every year 2000-2026; parquet_dta -> attom_value.dta)
+build/attom_value.py              -> build/attom_value/{st}_attom_value.parquet  (market value, 2023 $, for the ATTOM properties in the link parquets, every year 2000-2026)
 build/permit_homes.py             -> build/permit_homes.dta               (one row per elevation-permit address with its matched ATTOM property and house characteristics; switch off)
 build/impute_elev_cost.do         -> build/elev_cost.dta                  (permit job values cleaned, missing elevation costs imputed from year, location and living area; switch off, not yet read by complete.do)
 build/complete.do                 -> analysis/analysis.dta                 (property-year analysis set: panel + ATTOM property / permit links + ATTOM value + permit-based elevation (elev_attom, elev_attom_ever, elev_year, elev_cost) + NFIP flag elev_nfip and certificate fields bfe, elev_difference, lowest_floor_elev)

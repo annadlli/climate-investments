@@ -10,6 +10,44 @@ Dated history of the project, newest session at the top. One entry per work sess
 - Never edit an earlier entry. A correction goes in the new entry and names the date it corrects.
 - The entries dated before 2026-12-20 were moved here from the old `code/TODO.md` in blocks by date range, not session by session.
 
+## 2026-12-23: complete.do reads parquet; two conversion switches removed (Vendela; Claude)
+
+### Goal
+
+Drop the Stata copies of the link and value files from the pipeline, and with them two switches in `master.do`. Make the city file of `clean_permit_coverage.py` the same on every run.
+
+### Done
+
+- The trimmed Python scripts of 12-22 committed and pushed (their checks are in the entry below).
+- `clean/clean_permit_coverage.py`: a city whose permits split evenly between two counties goes to the county with the most ATTOM properties in the city's ZIP codes, then the lower county code. Before, the pick varied from run to run.
+- `parqit` (SSC, version 0.8.3) installed into Stata on Vendela's Mac.
+- `build/complete.do` (Vendela's, at her request): `parqit appendin` reads the state link parquets and `parqit mergein` the value parquets, in place of `append` and `merge` on their Stata copies. Two lines changed.
+- `master.do` (Vendela's, at her request): the `parquet_dta` and `attom_value_dta` switches and their calls removed; the `attom_value` comment no longer says it runs after `parquet_dta`.
+- `build/parquet_dta.py` moved to `build/archive/`.
+
+### Checks and results
+
+- Ties in the city file: five cities, each with one permit in each of two counties (Basile, Florien, Gueydan, Springhill in Louisiana; Leonard in Texas). The rule puts them in Evangeline, Sabine, Vermilion, Webster and Fannin, which is where each town is (Basile straddles Acadia and Evangeline). Two runs give identical files; the county and ZIP files and every other row of the city file equal the script before the change.
+- `complete.do` reading parquet against the unchanged script, both run in scratch on the Dropbox inputs: `analysis.dta` has identical values, storage types and labels (16,380,277 home-years, 34 variables); the display format differs on `permit_status` and `permit_year_issued`; the extract is identical. 3.4 minutes against 3.8.
+- The extract in Dropbox differs from both scratch extracts (2,879,570 against 2,884,649 home-years): the draw depends on the random-number state, and the scratch runner does not set `master.do`'s seed.
+- `parqit` leaves one dataset characteristic in `analysis.dta` (`_dta[_parqit_fast_source_nonce]`).
+
+### Data files changed (Dropbox)
+
+None. The Stata copies of 12-22 (`build/nfip_attom_property/{fl,la,tx}_nfip_attom_property.dta`, `build/attom_value/attom_value.dta`) stay where they are and are no longer rebuilt. The coverage files are October's and were not rerun.
+
+### Decisions
+
+- Parquet is the pipeline's format for the link and value files; Stata copies are for looking at only (Vendela).
+- Work incrementally: one change at a time, each small enough to review (Vendela).
+- Python files with Vendela in the banner can be edited freely; the shell drivers in `slurm/` are left alone for now (Vendela).
+
+### Left open
+
+- Anna's machine needs `ssc install parqit` and `uv sync`.
+- `complete_anna.do` still reads the Stata copies.
+- `TODO.md`, "Fewer switches": two of the switches it names are gone; the regrouping of the rest is undecided.
+
 ## 2026-12-20 to 2026-12-22: Switch to FEMA's version 3 NFIP files; one pipeline that runs locally (Vendela; Claude)
 
 ### Goal

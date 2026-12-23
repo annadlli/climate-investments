@@ -2,7 +2,7 @@
 
 Where the project stands and what is open. Rewritten in place: replace what is stale, do not append, and keep no dated history here. History, with the numbers behind each item, is in [SESSION_LOG.md](SESSION_LOG.md); the rules are in [CONVENTIONS.md](CONVENTIONS.md); the pipeline map is in [CLAUDE.md](CLAUDE.md).
 
-## Brief (updated 2026-12-22)
+## Brief (updated 2026-12-23)
 
 ### State of the build
 
@@ -13,13 +13,14 @@ The whole pipeline after the Torch prepare has been rerun on FEMA's version 3 NF
 | Raw files | Version 3 policies (parquet) and claims, refreshed multiple loss, in `raw/`. Version 2 in `raw/archive/`. |
 | NFIP side (`extract_nfip_policies` to `merge_nfip_hma`, `nfip_policy_years`) | 6,368,309 homes, 35,370,083 home-years, 2009 to September 2026. |
 | Permits (`clean_permits`, `keep_gained`, `geocode_permits`) | 13,436 addresses (FL 5,816, LA 5,594, TX 2,026), with the lift flag and the 240 hand-read lifts. `permit_elevations.dta` and its ZIP-filled copy hold these three states only; the other states' October files are still in `permit_states/`. |
-| Link (`attom_permits`, `nfip_attom`, `parquet_dta`) | Homes assigned an ATTOM property: FL 91.2%, LA 71.6%, TX 94.1%. Homes carrying a permit: 3,300 / 4,525 / 1,560. The Stata link files leave out the permit text. |
-| Values (`attom_value`, `attom_value_dta`) | Rebuilt for the ATTOM properties in the new link. |
+| Link (`attom_permits`, `nfip_attom`) | Homes assigned an ATTOM property: FL 91.2%, LA 71.6%, TX 94.1%. Homes carrying a permit: 3,300 / 4,525 / 1,560. |
+| Values (`attom_value`) | Rebuilt for the ATTOM properties in the new link. |
 | `complete` | `analysis.dta`: 16,380,277 home-years, 2,925,664 homes, 2009-2025, 34 variables; 5,627 homes with a permit (FL 1,987, LA 2,604, TX 1,036), cost on 3,491. Property value is missing on 18% of home-years (FL 14%, LA 38%, TX 10%), in line with the share of homes without an assigned ATTOM property. |
 | Not rerun | `clean_permit_coverage` (its inputs did not change), `permit_homes` and `impute_elev_cost` (switches off), the descriptives and analysis scripts. The flood-map files in Dropbox are Torch's. |
 
 - Everything after the Torch prepare runs on a laptop from `master.do`, in about an hour and a half. The line between the two is `attom_geocode`, the only step after the extracts that reads raw ATTOM (FL 42 GB, TX 44 GB, online-only on Vendela's Mac); its output, the geocoded panel, is what every later step reads. The flood-map overlay (`attom_nfhl`), permit link (`attom_permits`) and NFIP assignment (`nfip_attom`) each have a switch and call their script with the data root and the state. The shell driver in `slurm/` is the Torch wrapper only.
 - Python: `uv sync` at the repo root builds `.venv` from `pyproject.toml` and `uv.lock`, and `master.do` runs that Python on every machine. Anna's machine and Vendela's other one need `uv sync` once. Dropbox inputs must be available offline: an online-only parquet file reads as corrupt.
+- Stata reads parquet with the `parqit` package from SSC: `ssc install parqit` once per machine (installed on Vendela's Mac; Anna's machine needs it). `complete.do` reads the link and value parquets with it, so the pipeline no longer writes Stata copies of them. The copies from 12-22 are still in Dropbox (`build/nfip_attom_property/`, `build/attom_value/attom_value.dta`), are not rebuilt, and go stale at the next rerun of the link; `complete_anna.do` still reads them. `build/parquet_dta.py` is in `build/archive/`.
 - The flood-map overlay rerun on a laptop gives 11 of 15.1 million Texas properties a different zone X subtype from the Torch file; nothing downstream changes.
 - The three NFIP files have to be on the same version: version 2 claims find their home in version 3 policies less often (95%) than either version within itself (98-99%).
 - Every `property_id` changes with a new download, so nothing keyed on an old id (the link files, scratch results) carries over.
