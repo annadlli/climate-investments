@@ -56,9 +56,8 @@ prepare/geocode_addresses.py      -> build/census_geocode/{st}_addresses.parquet
 clean/crosswalks.do               -> clean/crosswalks/county_xwalk.dta   (state·county -> FIPS)
 clean/clean_cpi.do                -> clean/cpi.dta                       (annual, base 2023)
 clean/clean_hma.do                -> clean/hma_elevation.dta             (HMA single-family elevation grants, all programs)
-clean/clean_permits.do            -> clean/permit_states/permit_elevations_{st}.dta  (per-state, screened to true elevations)
-                                     + clean/permit_elevations.dta        (appended, collapsed to one row per address, ATTOMID carried; of the addresses the recover switch adds, only those read by hand as lifts are kept)
-clean/geocode_permits.py          -> clean/permit_elevations_zipfilled.dta  (Census geocoder fills missing ZIPs, adds block group + coordinates; permits input to matching)
+clean/clean_permits.do            -> clean/permit_states/permit_elevations_{st}.dta  (per-state, screened permits)
+                                     + clean/permit_elevations.dta        (appended, lifts of an existing house only, collapsed to one row per address, ATTOMID carried; elevation, elev_year, elev_cost from the lift permit itself, elev_description; of the addresses with only recovered lifts, those read by hand as lifts are kept)
 clean/clean_permit_coverage.py    -> clean/permit_coverage_{county,zip,locality}.dta  (all-permit counts x year; permit_covered + permit_covered_strict flags)
 clean/clean_nfip_policies.do      -> clean/nfip_policies_state/{st}.dta  (home-year level, per state; restarted policies chained into one home; elevation-certificate fields cleaned)
 clean/clean_nfip_claims.do        -> clean/nfip_claims_panel.dta + clean/nfip_claims_property.dta  (property-year, property)
@@ -67,15 +66,14 @@ build/prep_hma.do                 -> clean/hma_zip.dta + clean/hma_county.dta
 build/prep_nfip_policies.do       -> clean/nfip_policies_panel.dta + clean/nfip_policies_property.dta  (panel; first-policy-year snapshot for the matcher)
 build/build_nfip_policy_years.py  -> clean/nfip_policy_years.parquet    (the years each home is insured, from the panel; read by the matcher)
 build/merge_nfip_hma.do           -> build/nfip_hma_panel.dta             (NFIP property-year panel + claims, multiple-loss, HMA)
-build/attom_geocode.py            -> build/nfip_attom_pipeline_v2/geocoded/{st}_attom_geocoded.parquet  (property x tax year panel with block group; the only step after the extracts that reads raw ATTOM, so it runs on Torch; everything below runs on a laptop)
+build/attom_geocode.py            -> build/nfip_attom_pipeline_v2/geocoded/{st}_attom_geocoded.parquet  (property x tax year panel with block group; reads raw ATTOM, so it runs on Torch; everything below runs on a laptop)
 build/attom_nfhl.py               -> build/nfip_attom_pipeline_v2/nfhl_matches/{st}_attom_nfhl.parquet  (flood zone and NFIP community of each ATTOM property)
-build/attom_permits.py            -> build/nfip_attom_pipeline_v2/attom_permits/{st}_attom_permits.parquet  (elevation permits linked to ATTOM properties)
-build/nfip_attom.py               -> build/nfip_attom_pipeline_v2/nfip_attom_property/{st}_nfip_attom_property.parquet  (one ATTOM property per NFIP home, by tiered cells)
+build/attom_permits.py            -> build/nfip_attom_pipeline_v2/attom_permits/{st}_attom_permits.parquet  (elevation permits linked to ATTOM properties; first fills missing permit ZIPs and takes each permit's block group + coordinates from the address store)
+                                     + build/permit_homes.dta             (one row per elevation-permit address, all states, with its matched ATTOM property and house characteristics, for impute_elev_cost.do; the foundation type is read from raw/attom/attom_{st}.parquet, which has to be on the machine)
+build/nfip_attom.py               -> build/nfip_attom_pipeline_v2/nfip_attom_property/{st}_nfip_attom_property.parquet  (one ATTOM property per NFIP home, by ten tiered cells, all with a construction year; counties where over half the ATTOM homes lack a construction year are left out; only matched homes are written)
 build/attom_value.py              -> build/attom_value/{st}_attom_value.parquet  (market value, 2023 $, for the ATTOM properties in the link parquets, every year 2000-2026)
-build/permit_homes.py             -> build/permit_homes.dta               (one row per elevation-permit address with its matched ATTOM property and house characteristics; switch off)
-build/impute_elev_cost.do         -> build/elev_cost.dta                  (permit job values cleaned, missing elevation costs imputed from year, location and living area; switch off, not yet read by complete.do)
-build/complete.do                 -> analysis/analysis.dta                 (property-year analysis set: panel + ATTOM property / permit links + ATTOM value + permit-based elevation (elev_attom, elev_attom_ever, elev_year, elev_cost) + NFIP flag elev_nfip and certificate fields bfe, elev_difference, lowest_floor_elev)
-build/complete_anna.do            -> not run by master.do               (Anna's version of complete.do: lift-rule and permit-coverage drops, permit_dead, classifier flags; to be reconciled, see HANDOFF.md)
+build/impute_elev_cost.do         -> build/elev_cost.dta                  (one row per ATTOM property with a lift: permit job values cleaned, missing elevation costs imputed from year, location, building area and foundation type; read by complete.do)
+build/complete.do                 -> analysis/analysis.dta                 (property-year analysis set: panel + ATTOM property / permit links + ATTOM value + permit-based elevation (elev_attom, elev_attom_ever, elev_year, elev_cost with elev_cost_imputed) + NFIP flag elev_nfip and certificate fields bfe, elev_difference, lowest_floor_elev)
 descriptives/summary_table.do     -> ../output/tables/summary_table.xlsx     (summary_table switch)
 descriptives/histograms.do        -> ../output/figures/{claims,elevation_cost}_histogram.png + claims_vs_elevation_cost.png
 build/alternates/attom_value_cells.py -> build/{state}_attom_value_{zip,county}_{year,decade}.dta
@@ -91,15 +89,17 @@ county; `merge_nfip_hma.do` merges the county grain (covers all grants), ZIP sta
 `attom_value_cells.py` aggregates raw ATTOM to ZIP/county × construction-year/decade value
 cells — NFIP has no street address, so these merge property values onto the NFIP universe by cell.
 
-`clean_permits.do` screens each state's ATTOM permits to true home elevations (Section 1 → `permit_states/`), then
-appends and collapses them to one row per address (`clean/permit_elevations.dta`, keyed on
-`street_address`, ATTOMID carried). The permit is joined to the ATTOM property record on its **ATTOMID**
+`clean_permits.do` screens each state's ATTOM permits (Section 1 → `permit_states/`), then appends them,
+keeps the permits whose text states a lift of the existing house, and collapses them to one row per
+address (`clean/permit_elevations.dta`, keyed on `street_address`, ATTOMID carried). The elevation
+indicator, year, cost and description keep one name from that file to the link file: `elevation`,
+`elev_year`, `elev_cost`, `elev_description`. The permit is joined to the ATTOM property record on its **ATTOMID**
 (83-92% of permits carry one), else **1:1 on `street_address`** (`attom_permits.py`: six exact tiers
 plus the loose house-number key and a Jaro-Winkler rung), and reaches NFIP from the ATTOM side via the
 Wagner cell — not a zip/county pool; each match carries its tier in `permit_attom_match_tier`.
 Permit feeds are by jurisdiction, so `clean_permit_coverage.py` counts all raw permits by county-year
-(and ZIP-year, city-year) and `complete.do` flags covered county-years (`permit_covered_strict`): outside
-them, or without an ATTOM match, a permit is unobservable and `elevated_attom` is missing, not 0. The
+(and ZIP-year, city-year) and `complete.do` drops homes whose county has no permit counts in any of
+their policy years; homes without an ATTOM match are not in the link file and drop at its merge. The
 Builty chain (`extract_builty.py`, `clean_builty.do`, `geocode_builty.py`, `clean_builty_coverage.py`,
 `attom_builty.py`) was the permit source until 2026-10-02 and sits in each stage's `archive/`; the
 Gen-1 Builty chain (`build_builty_filter` / `build_split_builty_states` /
