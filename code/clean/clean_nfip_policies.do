@@ -125,7 +125,7 @@ foreach st of local states {
 
     * Clean variables 
     // i) Elevations must be monotonic within property over time
-    bysort property_id (policy_year): replace elevated = max(elevated, elevated[_n-1])
+    bysort property_id (policy_year elevated): replace elevated = max(elevated, elevated[_n-1])
     // ii) Zip codes 
     replace zipcode = substr(trim(zipcode), 1, 5)
     replace zipcode = string(real(zipcode), "%05.0f") if !mi(zipcode) & length(zipcode) < 5
@@ -158,7 +158,9 @@ foreach st of local states {
 
     * Drop property-year duplicates 
     gen _premium = cond(mi(premium), -1, premium)
-    bysort property_id policy_year (originalnbdate _premium): keep if _n == _N
+    bysort property_id policy_year (originalnbdate _premium policy_cost coverage_building coverage_contents ///
+        flood_zone zipcode nfipratedcommunitynumber post_firm elevated primary_residence risk_rating_2 ///
+        elevation_difference lowest_floor_elevation bfe purchase_date foundation): keep if _n == _N
     drop _premium
     isid property_id policy_year
 
