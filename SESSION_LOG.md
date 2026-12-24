@@ -25,12 +25,17 @@ See whether the three tiers and the sample rules made the cells smaller, and wri
   - Outside tier 1, a lift home's cell holds a median of 12 NFIP homes and 2.5 lift houses on average, and lift houses are 19% of the cell's ATTOM properties.
 - Read with care: most of the gain is the date tier, whose pairs are counted as cells of one but are the right house about two times in three (purchase date) or two in five (policy start), and the loss of the ZIP and community tiers (medians of 52 to 676 there). Tier 2 is the old tier 1 less the homes the dates took, so its cells are a little smaller (median 13 against 17), not different in kind. Tier 3 has the largest cells and showed no flood before the lift in the claims check of 12-23.
 
+- Tier 1 by cell size, in scratch with the matcher's own tables (pairs as the tier forms them, each date type on the full ATTOM pool; a cell is the block group x flood zone x construction year, sized by its ATTOM properties). Share of one-to-one pairs that are the right house, from a placebo with the dates shifted 20 days (Texas, 0 to 7 days): purchase date 89% in cells of up to 5, 84% in 6-15, 74% in 16-40, 47% above 40; policy start 87%, 71%, 52%, 17%. A 60-day shift gives a few points more (purchase 96 / 89 / 79 / 52% in Texas, 95 / 88 / 76 / 45% in Florida; start 91 / 74 / 54 / 19% and 91 / 77 / 55 / 17%), so the small-cell figures are a range. Cells above 40 hold 53% of Texas purchase pairs and 39% of Florida's. Lifts in purchase pairs by cell size (up to 5 / 6-15 / 16-40 / above 40): Texas 33 / 29 / 26 / 39, Florida 46 / 35 / 24 / 13, Louisiana 4 / 3 / 3 / 2; in start pairs Texas 35 / 38 / 33 / 52, Florida 60 / 48 / 39 / 17.
+- A narrower window does not help: Texas purchase pairs are right 58% on the same day, 61% within a day, 64% within three, 63% within seven. Keeping a pair only when no other property in the cell sold within 20 days of the date lifts purchase pairs from 68% to 81% right in Texas and 69% to 80% in Florida (60-day placebo) and drops a third of them; above 40 it still leaves 57 to 67%.
+- The NPR buyout file (`raw/archive/fema npr.csv`) carries a street address, which the archived `clean_npr.do` dropped: 41,004 buyouts, 542 in Florida, 762 in Louisiana, 3,706 in Texas, 3,781 of those single family, fiscal years 1992 to 2017 with a median of 2001. It can go through the address match to ATTOM like a permit.
+
 ### Decisions
 
 None taken. Raised by Vendela and left for a later session:
 
 - Cell averages in place of the one-to-one pick inside a cell.
-- The buyout data back in, to tell demolitions from lifts (for the ICC homes that leave the panel).
+- The buyout data back in, to tell demolitions from lifts (for the ICC homes that leave the panel): the NPR file matched to ATTOM by address, with ATTOM's demolition permits beside it.
+- Tier 1 should not put a lift on the wrong home: limit it to small cells.
 - Builty brought in at some point; it could also loosen the permit-feed rule, so fewer places drop.
 
 ### Left open
