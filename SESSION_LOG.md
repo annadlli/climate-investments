@@ -10,6 +10,34 @@ Dated history of the project, newest session at the top. One entry per work sess
 - Never edit an earlier entry. A correction goes in the new entry and names the date it corrects.
 - The entries dated before 2026-12-20 were moved here from the old `code/TODO.md` in blocks by date range, not session by session.
 
+## 2026-12-24: cell sizes under the three tiers; ideas for the link, demolitions and Builty (Vendela; Claude)
+
+### Goal
+
+See whether the three tiers and the sample rules made the cells smaller, and write down what Vendela raised for the next steps. No code or data file changed.
+
+### Checks and results
+
+- Cell size is the number of ATTOM properties in the cell a home was matched in (`attom_cell_n` in the link file), for the homes in `analysis.dta`; a tier 1 pair counts as a cell of one. New file against the ten-tier file of the afternoon of 12-23 (in `~/climate_investments_backups/before_three_tiers_2026-12-23/`):
+  - All homes (1,543,766 against 1,890,684): median 11 against 21, mean 38 against 62, in a cell of one 19% against 6%, of ten or fewer 48% against 35%, above fifty 22% against 30%. Median by state FL 12 (24), LA 9 (12), TX 10 (15).
+  - By tier in the new file: tier 1 205,107 homes; tier 2 738,840 homes, median 13, 8% in a cell of one, 20% above fifty; tier 3 599,819 homes, median 21, 6% in a cell of one, 31% above fifty.
+  - Lift homes (2,474 against 2,587): median 8 against 13, in a cell of one 24% against 8%, above fifty 10% against 15%. Median by state FL 3 (7), LA 17 (19), TX 8 (16). 434 lift homes are in tier 1; the 1,783 in tier 2 and the 257 in tier 3 both have a median of 12.
+  - Outside tier 1, a lift home's cell holds a median of 12 NFIP homes and 2.5 lift houses on average, and lift houses are 19% of the cell's ATTOM properties.
+- Read with care: most of the gain is the date tier, whose pairs are counted as cells of one but are the right house about two times in three (purchase date) or two in five (policy start), and the loss of the ZIP and community tiers (medians of 52 to 676 there). Tier 2 is the old tier 1 less the homes the dates took, so its cells are a little smaller (median 13 against 17), not different in kind. Tier 3 has the largest cells and showed no flood before the lift in the claims check of 12-23.
+
+### Decisions
+
+None taken. Raised by Vendela and left for a later session:
+
+- Cell averages in place of the one-to-one pick inside a cell.
+- The buyout data back in, to tell demolitions from lifts (for the ICC homes that leave the panel).
+- Builty brought in at some point; it could also loosen the permit-feed rule, so fewer places drop.
+
+### Left open
+
+- The three ideas above; where each stands is in `HANDOFF.md`.
+- `impute_elev_cost.do` still has Vendela's uncommitted edits and was not rerun; `build/elev_cost.dta` is from the afternoon of 12-23.
+
 ## 2026-12-23, evening: damage, purchase date and foundation from NFIP; three match tiers (Vendela; Claude)
 
 Same day as the entry below, after its rerun. Where the two differ on the match tiers, the sample counts or the open items, this entry holds.
