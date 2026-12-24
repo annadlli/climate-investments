@@ -1,7 +1,7 @@
 """
 Authors: Anna Li
 Original Date: 2026-08-14
-Revised Date: 2026-12-23
+Revised Date: 2026-12-24
 
 Pairs each NFIP-insured property with one ATTOM property, so the insurance
 records pick up a property value and an elevation-permit flag. Use NFHL zones and NFIP ratings to get flood zones
@@ -40,12 +40,14 @@ TIERS = [
 # tier 1 is the cell of tier 2 with a date added: an NFIP home takes the ATTOM property in its cell that
 # was sold on, or up to DATE_WINDOW days after, one of the home's dates, when the home has one such
 # property and the property one such home. the purchase dates are tried first, then the start of the
-# home's first policy. each is (date, name)
+# home's first policy. in a large cell many homes are sold in the same weeks and a date picks the wrong
+# house, so each date is used only in cells of up to its number of ATTOM properties: a pair is then the
+# right house about nine times in ten. each is (date, name, largest cell)
 DATE_KEYS = ["blockgroup_key", "flood_zone_key", "construction_year"]
 DATE_WINDOW = 7
 DATE_TIERS = [
-    ("purchase_date", "1_bg_zone_exact_year_purchase_date"),
-    ("start_date", "1_bg_zone_exact_year_start_date"),
+    ("purchase_date", "1_bg_zone_exact_year_purchase_date", 15),
+    ("start_date", "1_bg_zone_exact_year_start_date", 5),
 ]
 
 # a county whose assessor reports no construction year for more than this share of its single-family
@@ -367,7 +369,7 @@ def apply_tier(con: duckdb.DuckDBPyConnection, keys: list[str], label: str, tier
     return assigned
 
 
-def apply_date_tier(con: duckdb.DuckDBPyConnection, date: str, label: str) -> int:
+def apply_date_tier(con: duckdb.DuckDBPyConnection, date: str, label: str, max_cell: int) -> int:
     # the home's dates: its purchase dates, or the start of its first policy
     dates = ("SELECT property_id_state, purchase_date d FROM nfip_purchase" if date == "purchase_date"
              else "SELECT property_id_state, start_date d FROM nfip WHERE start_date IS NOT NULL")
@@ -386,10 +388,19 @@ def apply_date_tier(con: duckdb.DuckDBPyConnection, date: str, label: str) -> in
           UNION
           SELECT attomid, {ks} FROM (SELECT * EXCLUDE(blockgroup_key), blockgroup_key_2010 AS blockgroup_key FROM attom)
           WHERE assigned=false
+        ), cell AS (
+          -- the cell's size: all its ATTOM properties, matched already or not
+          SELECT {ks}, count(*) n FROM (
+            SELECT attomid, {ks} FROM attom
+            UNION
+            SELECT attomid, {ks} FROM (SELECT * EXCLUDE(blockgroup_key), blockgroup_key_2010 AS blockgroup_key FROM attom)
+          ) GROUP BY ALL
         ), pairs AS (
           SELECT DISTINCT d.property_id, a.attomid
           FROM dated d INNER JOIN pool a USING({ks})
+          INNER JOIN cell c USING({ks})
           INNER JOIN attom_sale s ON s.attomid = a.attomid AND s.sale_date BETWEEN d.d AND d.d + {DATE_WINDOW}
+          WHERE c.n <= {max_cell}
         ), one AS (
           SELECT * FROM pairs
           QUALIFY count(*) OVER (PARTITION BY property_id) = 1 AND count(*) OVER (PARTITION BY attomid) = 1
@@ -522,8 +533,8 @@ def main() -> None:
         WHERE try_cast(last_sale_date AS date) > DATE '1950-01-01'
           AND cast(attomid AS varchar) IN (SELECT attomid FROM attom)
     """)
-    for date, label in DATE_TIERS:
-        apply_date_tier(con, date, label)
+    for date, label, max_cell in DATE_TIERS:
+        apply_date_tier(con, date, label, max_cell)
 
     # down the ladder; each tier only sees leftovers
     for number, (keys, label) in enumerate(TIERS, start=2):

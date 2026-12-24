@@ -10,11 +10,15 @@ Dated history of the project, newest session at the top. One entry per work sess
 - Never edit an earlier entry. A correction goes in the new entry and names the date it corrects.
 - The entries dated before 2026-12-20 were moved here from the old `code/TODO.md` in blocks by date range, not session by session.
 
-## 2026-12-24: cell sizes under the three tiers; ideas for the link, demolitions and Builty (Vendela; Claude)
+## 2026-12-24: tier 1 limited to small cells; cell sizes; ideas for the link, demolitions and Builty (Vendela; Claude)
 
 ### Goal
 
-See whether the three tiers and the sample rules made the cells smaller, and write down what Vendela raised for the next steps. No code or data file changed.
+See whether the three tiers and the sample rules made the cells smaller, stop tier 1 from putting a lift on the wrong home, and write down what Vendela raised for the next steps.
+
+### Done
+
+- `nfip_attom.py`: tier 1 uses the purchase date only in cells of up to 15 ATTOM properties and the first policy start only in cells of up to 5 (the third element of each `DATE_TIERS` entry); the cell is counted over all its ATTOM properties, matched already or not. Tested in scratch; not rerun on Dropbox, so the link files and `analysis.dta` there still have tier 1 in cells of any size.
 
 ### Checks and results
 
@@ -29,18 +33,23 @@ See whether the three tiers and the sample rules made the cells smaller, and wri
 - A narrower window does not help: Texas purchase pairs are right 58% on the same day, 61% within a day, 64% within three, 63% within seven. Keeping a pair only when no other property in the cell sold within 20 days of the date lifts purchase pairs from 68% to 81% right in Texas and 69% to 80% in Florida (60-day placebo) and drops a third of them; above 40 it still leaves 57 to 67%.
 - The NPR buyout file (`raw/archive/fema npr.csv`) carries a street address, which the archived `clean_npr.do` dropped: 41,004 buyouts, 542 in Florida, 762 in Louisiana, 3,706 in Texas, 3,781 of those single family, fiscal years 1992 to 2017 with a median of 2001. It can go through the address match to ATTOM like a permit.
 
+- The edited matcher run into scratch for the three states (homes / lifts, with the Dropbox link in brackets): tier 1 purchase date FL 56,570 / 82 (161,321 / 118), LA 2,052 / 7 (4,413 / 12), TX 25,785 / 62 (104,577 / 127); tier 1 start date 19,243 / 35 (174,664 / 101), 943 / 7 (5,170 / 41), 6,398 / 21 (90,082 / 107); tier 2 1,780,369 / 671, 86,899 / 1,577, 1,066,093 / 939; tier 3 454,924 / 22, 130,963 / 271, 400,741 / 87. Totals 2,311,106 / 810, 220,857 / 1,862, 1,499,017 / 1,109, within 200 homes of before; no home or ATTOM property twice. Lifts in tier 1 go from 506 to 214. Of the homes in both links, 53% in Florida, 58% in Texas and 88% in Louisiana keep their ATTOM property: the homes leaving tier 1 change the ranks in their cells, so the rank pick moves for the others too.
+- ATTOM demolitions: the flag comes from ATTOM's own classifier file (`BUILDINGPERMITID`, `CLASSIFIER = 'DEMOLITION'`), not from the text. 552,147 such permits in Florida, 42,469 in Louisiana, 387,284 in Texas, 89 to 92% with an ATTOM id, 85 to 90% with a text, in every period (2021 on: 165,443 / 12,607 / 91,462). The tag is broad: interior and partial demolition, commercial buildings, sheds, pools, plumbing disconnects; 26% of texts carry such a word and under 1% mention a flood, FEMA or a buyout. A rough screen on type, subtype and text for a whole house leaves 132,943 / 19,408 / 92,442 permits on 99,436 / 16,951 / 72,482 properties (52,763 / 7,546 / 46,484 from 2018 on); no sample of it was read.
+
 ### Decisions
 
-None taken. Raised by Vendela and left for a later session:
+- Tier 1 only in small cells: purchase date up to 15 ATTOM properties, policy start up to 5 (Vendela: fix the tier 1 match; the cutoffs are Claude's proposal from the table above, about nine pairs in ten right).
+
+Raised by Vendela and left for a later session:
 
 - Cell averages in place of the one-to-one pick inside a cell.
 - The buyout data back in, to tell demolitions from lifts (for the ICC homes that leave the panel): the NPR file matched to ATTOM by address, with ATTOM's demolition permits beside it.
-- Tier 1 should not put a lift on the wrong home: limit it to small cells.
 - Builty brought in at some point; it could also loosen the permit-feed rule, so fewer places drop.
 
 ### Left open
 
-- The three ideas above; where each stands is in `HANDOFF.md`.
+- The rerun of `nfip_attom`, `attom_value` and `complete` on Dropbox with the tier 1 limit.
+- The three ideas above; where each stands is in `HANDOFF.md`. No buyouts after 2017 in the NPR file is a problem (Vendela); the demolition permits cover the later years but need a screen for whole houses.
 - `impute_elev_cost.do` still has Vendela's uncommitted edits and was not rerun; `build/elev_cost.dta` is from the afternoon of 12-23.
 
 ## 2026-12-23, evening: damage, purchase date and foundation from NFIP; three match tiers (Vendela; Claude)
