@@ -30,21 +30,22 @@ VALUE_COLUMNS = [
 HIGH_RISK = ("AE", "AH", "AO", "VE", "A99", "AR")
 LOW_RISK = ("D", "X", "XE")
 
-# match ladder, tightest first. each tier is (cell keys, name).
-# gives up precision one piece at a time: coarser geography, zone -> risk,
-# exact year -> 5yr window, then no flood info. there is no county tier and no tier without a
-# construction year: their cells hold hundreds of homes, so a home they alone would match stays unmatched
+# match ladder, tightest first. each tier is (cell keys, name). tiers 2 and 3 pair homes inside a cell
+# by rank; a home neither matches stays unmatched
 TIERS = [
-    (["blockgroup_key", "flood_zone_key", "construction_year"], "1_bg_zone_exact_year"),
-    (["blockgroup_key", "flood_risk_key", "construction_year"], "2_bg_risk_exact_year"),
-    (["blockgroup_key", "flood_zone_key", "construction_5yr", "postfirm_key"], "3_bg_zone_5yr_postfirm"),
-    (["blockgroup_key", "flood_risk_key", "construction_5yr", "postfirm_key"], "4_bg_risk_5yr_postfirm"),
-    (["zip_key", "flood_zone_key", "construction_year"], "5_zip_zone_exact_year"),
-    (["zip_key", "flood_risk_key", "construction_5yr", "postfirm_key"], "6_zip_risk_5yr_postfirm"),
-    (["community_key", "flood_zone_key", "construction_year"], "7_community_zone_exact_year"),
-    (["community_key", "flood_risk_key", "construction_5yr", "postfirm_key"], "8_community_risk_5yr_postfirm"),
-    (["blockgroup_key", "construction_year"], "9_bg_exact_year"),
-    (["zip_key", "construction_year"], "10_zip_exact_year"),
+    (["blockgroup_key", "flood_zone_key", "construction_year"], "2_bg_zone_exact_year"),
+    (["blockgroup_key", "construction_year"], "3_bg_exact_year"),
+]
+
+# tier 1 is the cell of tier 2 with a date added: an NFIP home takes the ATTOM property in its cell that
+# was sold on, or up to DATE_WINDOW days after, one of the home's dates, when the home has one such
+# property and the property one such home. the purchase dates are tried first, then the start of the
+# home's first policy. each is (date, name)
+DATE_KEYS = ["blockgroup_key", "flood_zone_key", "construction_year"]
+DATE_WINDOW = 7
+DATE_TIERS = [
+    ("purchase_date", "1_bg_zone_exact_year_purchase_date"),
+    ("start_date", "1_bg_zone_exact_year_start_date"),
 ]
 
 # a county whose assessor reports no construction year for more than this share of its single-family
@@ -209,7 +210,7 @@ def load_properties(path: str, state: str) -> pd.DataFrame:
 
     # last policy year, for the permit-aware ranking: nfip_policy_years.parquet sits beside the properties file
     ly = pd.read_parquet(Path(path).with_name("nfip_policy_years.parquet"))
-    ly = ly.loc[ly["state"].str.upper() == state.upper(), ["property_id_state", "policy_year_last"]]
+    ly = ly.loc[ly["state"].str.upper() == state.upper(), ["property_id_state", "policy_year_last", "start_date"]]
     ly["property_id_state"] = pd.to_numeric(ly["property_id_state"], errors="coerce")
     frame["property_id_state"] = pd.to_numeric(frame["property_id_state"], errors="coerce")
     frame = frame.merge(ly.drop_duplicates("property_id_state"), on="property_id_state", how="left")
@@ -217,6 +218,14 @@ def load_properties(path: str, state: str) -> pd.DataFrame:
     print(f"{state}: last policy year known for {frame['policy_year_last'].notna().mean():.1%} of properties")
     frame["policy_year_init_num"] = to_year(frame["policy_year_init"], "policy_year_init").astype("Int64")
     return frame
+
+
+def load_purchase_dates(path: str, state: str) -> pd.DataFrame:
+    # each home's purchase dates: nfip_purchase_dates.parquet sits beside the properties file
+    dates = pd.read_parquet(Path(path).with_name("nfip_purchase_dates.parquet"))
+    dates = dates.loc[dates["state"].str.upper() == state.upper(), ["property_id_state", "purchase_date"]]
+    dates["property_id_state"] = pd.to_numeric(dates["property_id_state"], errors="coerce")
+    return dates
 
 
 def build_attom(con: duckdb.DuckDBPyConnection, attom: str, enriched: str) -> None:
@@ -350,6 +359,57 @@ def apply_tier(con: duckdb.DuckDBPyConnection, keys: list[str], label: str, tier
         FROM nr INNER JOIN ar USING({ks}, cell_rank)
     """)
 
+    assign_hits(con, label, tier, bg_vintage)
+
+    # Report progress; diagnostic tables are generated separately.
+    assigned = con.execute("SELECT count(*) FROM tier_hits").fetchone()[0]
+    print(f"{label:<38} {'pref ' + nfip_pref + ' on ATTOM ' + bg_vintage if bg_vintage else '':<28} {assigned:>10,}")
+    return assigned
+
+
+def apply_date_tier(con: duckdb.DuckDBPyConnection, date: str, label: str) -> int:
+    # the home's dates: its purchase dates, or the start of its first policy
+    dates = ("SELECT property_id_state, purchase_date d FROM nfip_purchase" if date == "purchase_date"
+             else "SELECT property_id_state, start_date d FROM nfip WHERE start_date IS NOT NULL")
+    ks = ", ".join(DATE_KEYS)
+    valid = " AND ".join(f"{k} IS NOT NULL" for k in DATE_KEYS)
+    con.execute("DROP TABLE IF EXISTS tier_hits")
+    con.execute(f"""
+        CREATE TEMP TABLE tier_hits AS
+        WITH dated AS (
+          SELECT n.property_id, {ks}, d.d
+          FROM nfip n INNER JOIN ({dates}) d USING(property_id_state)
+          WHERE n.nfip_attom_merge_status=1 AND {valid}
+        ), pool AS (
+          -- an ATTOM property stands in its 2020 and its 2010 block group
+          SELECT attomid, {ks} FROM attom WHERE assigned=false
+          UNION
+          SELECT attomid, {ks} FROM (SELECT * EXCLUDE(blockgroup_key), blockgroup_key_2010 AS blockgroup_key FROM attom)
+          WHERE assigned=false
+        ), pairs AS (
+          SELECT DISTINCT d.property_id, a.attomid
+          FROM dated d INNER JOIN pool a USING({ks})
+          INNER JOIN attom_sale s ON s.attomid = a.attomid AND s.sale_date BETWEEN d.d AND d.d + {DATE_WINDOW}
+        ), one AS (
+          SELECT * FROM pairs
+          QUALIFY count(*) OVER (PARTITION BY property_id) = 1 AND count(*) OVER (PARTITION BY attomid) = 1
+        )
+        SELECT o.property_id, {q(label)}||'|'||md5(a.attomid) match_cell_id,
+               1 nfip_cell_n, 1 attom_cell_n, (a.elevation=1)::integer permit_attom_cell_n, 1 cell_singleton,
+               CASE WHEN a.elevation<>1 THEN NULL
+                    WHEN n.policy_year_init_num <= a.elev_year
+                     AND coalesce(n.policy_year_last, 9999) >= a.elev_year THEN 1 ELSE 0 END alive_at_permit,
+               1 nfip_cell_rank, 1 attom_cell_rank,
+               a.flood_zone_key assigned_flood_zone_key, a.flood_risk_key assigned_flood_risk_key, a.*
+        FROM one o INNER JOIN nfip n USING(property_id) INNER JOIN attom a USING(attomid)
+    """)
+    assign_hits(con, label, 1)
+    assigned = con.execute("SELECT count(*) FROM tier_hits").fetchone()[0]
+    print(f"{label:<38} {assigned:>10,}")
+    return assigned
+
+
+def assign_hits(con: duckdb.DuckDBPyConnection, label: str, tier: int, bg_vintage: str | None = None) -> None:
     # copy the winner's details onto the NFIP property
     assignments = [
         "nfip_attom_merge_status=3", f"match_tier={q(label)}", f"match_tier_number={tier}",
@@ -385,11 +445,6 @@ def apply_tier(con: duckdb.DuckDBPyConnection, keys: list[str], label: str, tier
 
     # mark those ATTOMIDs used, so later tiers can't reuse them
     con.execute("UPDATE attom a SET assigned=true FROM tier_hits h WHERE a.attomid=h.attomid")
-
-    # Report progress; diagnostic tables are generated separately.
-    assigned = con.execute("SELECT count(*) FROM tier_hits").fetchone()[0]
-    print(f"{label:<38} {'pref ' + nfip_pref + ' on ATTOM ' + bg_vintage if bg_vintage else '':<28} {assigned:>10,}")
-    return assigned
 
 
 def attach_values(con: duckdb.DuckDBPyConnection, attom: str) -> None:
@@ -456,8 +511,22 @@ def main() -> None:
           f"left out; {con.execute('SELECT count(*) FROM nfip').fetchone()[0]:,} NFIP homes and "
           f"{con.execute('SELECT count(*) FROM attom').fetchone()[0]:,} ATTOM properties remain")
 
+    # tier 1: NFIP purchase dates, and the sale dates of the ATTOM pool (the last sale on record in each
+    # tax year)
+    purchase_frame = load_purchase_dates(args.properties, state)
+    con.execute("CREATE TABLE nfip_purchase AS SELECT * FROM purchase_frame")
+    con.execute(f"""
+        CREATE TABLE attom_sale AS
+        SELECT DISTINCT cast(attomid AS varchar) attomid, try_cast(last_sale_date AS date) sale_date
+        FROM read_parquet({q(args.attom)})
+        WHERE try_cast(last_sale_date AS date) > DATE '1950-01-01'
+          AND cast(attomid AS varchar) IN (SELECT attomid FROM attom)
+    """)
+    for date, label in DATE_TIERS:
+        apply_date_tier(con, date, label)
+
     # down the ladder; each tier only sees leftovers
-    for number, (keys, label) in enumerate(TIERS, start=1):
+    for number, (keys, label) in enumerate(TIERS, start=2):
         if "blockgroup_key" in keys:
             # preferred vintage for each side first, then the other vintage as fallback
             total = 0

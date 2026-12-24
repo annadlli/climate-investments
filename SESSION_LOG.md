@@ -10,6 +10,53 @@ Dated history of the project, newest session at the top. One entry per work sess
 - Never edit an earlier entry. A correction goes in the new entry and names the date it corrects.
 - The entries dated before 2026-12-20 were moved here from the old `code/TODO.md` in blocks by date range, not session by session.
 
+## 2026-12-23, evening: damage, purchase date and foundation from NFIP; three match tiers (Vendela; Claude)
+
+Same day as the entry below, after its rerun. Where the two differ on the match tiers, the sample counts or the open items, this entry holds.
+
+### Goal
+
+Carry the adjuster-recorded damage to `analysis.dta`; test sale dates and foundation type as match keys; redo the match tiers.
+
+### Done
+
+- `clean/clean_nfip_claims.do` (Vendela's, at her request; her `TODO.md` entry, now deleted): keeps `buildingDamageAmount` and `contentsDamageAmount` as `damage_building` and `damage_contents` with their total `damage_cb`, deflated and summed within the property-year like the payments; keeps losses denied as below the deductible (`nonPaymentReasonBuilding` "01" with damage above zero) with their payments set to zero; the record kept for a property-year is a paid one first, and ties among same-day records are broken on coverage, property value, zone, ZIP and state.
+- `build/merge_nfip_hma.do` and `build/complete.do` (Vendela's, at her request): `damage` (building plus contents), `damage_building` and `damage_contents` carried and ordered after `claim`.
+- `clean/clean_nfip_policies.do` (Vendela's, at her request): `purchase_date` from `propertyPurchaseDate`, with 1 January dates set to missing; `foundation` from `foundationType`, labelled, code 0 set to missing, missing years filled with the home's nearest value forward then backward; the duplicate drop breaks ties on the kept variables and the elevated flag is carried forward on `(policy_year elevated)`, so the file no longer depends on the order of the raw records. `merge_nfip_hma.do` drops the purchase date with the other match keys; `foundation` rides through to `analysis.dta`.
+- `build/build_nfip_policy_years.py`: adds each home's first policy start date to `nfip_policy_years.parquet` and writes its purchase dates to `clean/nfip_purchase_dates.parquet`.
+- `build/nfip_attom.py`: three tiers. Tier 1 is the cell of tier 2 (block group x flood zone x construction year) with a date: the home takes the ATTOM property sold on, or up to 7 days after, one of its purchase dates, else its first policy start, when the pairing is one to one. Tier 2 is that cell by rank (the old tier 1), tier 3 block group x construction year by rank (the old tier 9). The risk, 5-year, ZIP and community tiers are gone. ATTOM sale dates are the last sale on record in each tax year of the geocoded panel.
+- The NFIP chain, the match, the values and `complete.do` run on the Dropbox data from a frozen copy of the code (33 minutes). `impute_elev_cost.do` was not rerun.
+
+### Checks and results
+
+- Claims, scratch against the Dropbox file: 59,103 property-years added (23,303 in FL, LA, TX), all with payment zero; on the 1,424,223 existing rows the payments differ on 2 to 5 rows (records that were exact duplicates before the new columns) and the kept record's coverage, zone or property value on a few hundred to 2,700 rows, all in property-years with several records. The unedited script reproduces the Dropbox file exactly, and the edited one gives the same file twice. In the three states, damage is at or above zero on 99.4% of paid property-years, median damage over payment 1.09.
+- `analysis.dta` with damage and the ten tiers (scratch): `claim` and `cumulative_claims` identical on every common row; 26 homes fewer, from the tie-break moving the claim-above-coverage flag on about 300 property-years; damage $10.2 bn against $9.8 bn paid; 5,430 home-years with damage and no payment; 66 home-years above $1 million, maximum $10.8 million.
+- Purchase date: filled on 44% of Texas policy records; 34% of those are 1 January (926,000 say 1999-01-01) and 14% equal the policy start. After cleaning, a date on 29% of homes (1,840,960 dates on 1,825,371 homes).
+- Sale dates as a key, prototype within block group x construction year (median 39 / 33 / 11 ATTOM candidates in TX / FL / LA). A placebo shifting dates 400 days is too lenient: homes in a cell are sold and insured in the same weeks, so the background is 60,000 pairs a day for the purchase date and 92,000 for the start date in Texas, against 213,000 and 124,000 on the day itself. With a 20-day shift, one-to-one pairs with the sale 0 to 7 days after the NFIP date, real (placebo), TX: purchase date, cells of up to 5 homes 11,983 (866), 6-15 21,851 (2,642), 16-40 33,503 (7,096), above 40 74,947 (36,746); first policy start 10,608 (1,604), 20,337 (5,590), 34,558 (15,374), 101,702 (80,440). Florida is alike (purchase 19,596 (1,962), 34,301 (5,116), 49,542 (11,982), 79,335 (43,758)). So purchase-date pairs are right about two times in three overall and nine in ten in small cells; start-date pairs about two in five overall. This corrects the estimate given earlier in the day that a sale key would shrink cells of 30 to 2 or 3 homes.
+- Foundation as a match key: on Texas same-day purchase pairs, NFIP and ATTOM agree on slab against not for 95.4% (24,355 pairs with both codes), and for 95.7% of placebo pairs. It does not split a cell.
+- Foundation for the final dataset, flood-zone homes in the link (FL / LA / TX): own NFIP code 37% / 43% / 43%; with the matched ATTOM property's code 66% / 45% / 92%; with the most common NFIP code in the block group and construction year 95% / 88% / 96%; with the block group's about 100%. Own code against the cell's most common code agrees for 94% / 88% / 91% (own code included in the cell; all-slab would be right for 89% / 75% / 77%). For the lift homes alone the neighbours do worse: 707 Florida lifts lack ATTOM's code, NFIP neighbours fill 413 and are right for 70% where it can be checked; Louisiana has 4,086 without a code, 1,958 fillable, not checkable.
+- Policy cleaning: home ids identical to the Dropbox file; about 600 of 6.4 million homes changed their first-year zone, ZIP or community before the tie-breaks were added. Louisiana run twice with the raw rows shuffled two ways gives identical files after them.
+- Three tiers, link file (homes / lifts): tier 1 purchase date FL 161,321 / 118, LA 4,413 / 12, TX 104,577 / 127; tier 1 start date 174,664 / 101, 5,170 / 41, 90,082 / 107; tier 2 1,520,226 / 566, 80,304 / 1,536, 903,597 / 782; tier 3 455,075 / 25, 130,973 / 271, 400,766 / 87. Totals 2,311,286 / 810, 220,860 / 1,860, 1,499,022 / 1,103, against 2,728,515 / 867, 280,801 / 1,957, 1,737,427 / 1,172 with ten tiers.
+- `analysis.dta` on Dropbox: 8,395,778 home-years, 1,543,766 homes (FL 1,160,259, LA 81,041, TX 302,466), 39 variables; lifts 677 / 962 / 835, each with a cost, observed on 1,266; 1,002 with policy years before and after (232 / 389 / 381, from 270 / 421 / 448). The scratch run gave the same numbers to within 40 homes (it ran before the tie-breaks).
+
+### Data files changed (Dropbox)
+
+`clean/nfip_claims_panel.dta`, `nfip_claims_property.dta`, `nfip_policies_state/{fl,la,tx}.dta`, `nfip_policies_panel.dta`, `nfip_policies_property.dta`, `nfip_policy_years.parquet`, new `nfip_purchase_dates.parquet`; `build/nfip_hma_panel.dta`, `build/nfip_attom_pipeline_v2/nfip_attom_property/` and `build/attom_value/` for the three states; `analysis/analysis.dta` and its extract. The files they replaced are in `~/climate_investments_backups/before_three_tiers_2026-12-23/` (17 GB).
+
+### Decisions
+
+- Three match tiers: the date tier first, then block group x zone x year, then block group x year (Vendela). Homes only the ZIP, community or 5-year tiers matched leave the sample (18% of homes, 4 to 5% of lifts).
+- No sample restriction on a policy in 2021 or later, or on having a foundation code (Vendela).
+- Foundation type is not a match key; it is wanted on every home for a hypothetical elevation cost (Vendela).
+- Both NFIP cleaning scripts are made deterministic (Vendela, for the policies; the claims tie-break was added with the damage edit).
+
+### Left open
+
+- The foundation fill beyond the home's own NFIP code, and the hypothetical cost for every home.
+- Builty as a supplement to the ATTOM permits: Vendela raised it at the end of the session; a scratch run of the permit screen on the archived Builty candidates was started.
+- `impute_elev_cost.do` has uncommitted edits of Vendela's (the lift restriction removed, the foundation block moved, `state_id` dropped).
+- Damage above $1 million on a single-family home is left in.
+
 ## 2026-12-23: complete.do reads parquet; two conversion switches removed (Vendela; Claude)
 
 ### Goal
